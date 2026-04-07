@@ -20,6 +20,21 @@ if TYPE_CHECKING:
     from hq.models import Profile
 
 
+def detect_existing_tmux_session(profile_name: str) -> bool:
+    """Check if an hq-{PROFILE} tmux session already exists (D-14).
+
+    Returns True if a surviving tmux session is found, False otherwise.
+    Handles the case where tmux server is not running (returns False).
+    """
+    try:
+        import libtmux
+        server = libtmux.Server()
+        sessions = server.sessions.filter(session_name=f"hq-{profile_name}")
+        return len(list(sessions)) > 0
+    except Exception:
+        return False
+
+
 async def _create_hq_window(
     connection: "iterm2.Connection", profile: "Profile"
 ) -> None:
@@ -65,9 +80,10 @@ async def _create_hq_window(
     except Exception:
         pass  # tmux server may not be running yet — that's OK
 
-    # Attach tmux session in the right pane
+    # Attach tmux session in the right pane (-n __hq_welcome__ names the initial window
+    # with the sentinel so the sidebar can exclude it from the session tree, Pitfall 5)
     await right_session.async_send_text(
-        f"tmux new-session -s {tmux_session_name} -d && tmux attach -t {tmux_session_name}\n"
+        f"tmux new-session -s {tmux_session_name} -n __hq_welcome__ -d && tmux attach -t {tmux_session_name}\n"
     )
 
     # Send welcome message to tmux pane (D-18)
@@ -87,6 +103,43 @@ async def _create_hq_window(
             pane.send_keys("clear", enter=True)
     except Exception:
         pass  # Welcome message is nice-to-have, not critical
+
+
+async def _reattach_hq_window(
+    connection: "iterm2.Connection", profile: "Profile"
+) -> None:
+    """Reattach to an existing hq-{PROFILE} tmux session (D-14).
+
+    Creates a new iTerm2 window with the split-pane layout but attaches
+    to the existing tmux session instead of creating a new one.
+    """
+    import iterm2
+    import sys
+
+    app = await iterm2.async_get_app(connection)
+    window = await iterm2.Window.async_create(connection)
+    tab = window.current_tab
+    right_session = tab.current_session
+
+    await window.async_set_variable("user.hq_profile", profile.name)
+
+    left_session = await right_session.async_split_pane(vertical=True, before=True)
+
+    right_session_refreshed = app.get_session_by_id(right_session.session_id)
+    if right_session_refreshed is not None:
+        grid = right_session_refreshed.grid_size
+        sidebar_cols = max(30, int(grid.width * 0.30))
+        left_session.preferred_size = iterm2.util.Size(sidebar_cols, grid.height)
+        await tab.async_update_layout()
+
+    hq_bin = Path(sys.executable).parent / "hq"
+    await left_session.async_send_text(f"{hq_bin} _sidebar {profile.name}\n")
+
+    # Attach to EXISTING tmux session (not create new)
+    tmux_session_name = f"hq-{profile.name}"
+    await right_session.async_send_text(
+        f"tmux attach -t {tmux_session_name}\n"
+    )
 
 
 async def _focus_existing_window(
@@ -144,12 +197,18 @@ def launch_profile(profile_name: str) -> None:
 
         iterm2.run_until_complete(_try_focus, True)
     else:
-        # Normal launch path
-        async def _launch(connection: iterm2.Connection) -> None:
-            write_pid(profile.name)
-            await _create_hq_window(connection, profile)
-
-        iterm2.run_until_complete(_launch, True)
+        # Check for surviving tmux session (D-14)
+        if detect_existing_tmux_session(profile.name):
+            async def _reattach(connection: iterm2.Connection) -> None:
+                write_pid(profile.name)
+                await _reattach_hq_window(connection, profile)
+            iterm2.run_until_complete(_reattach, True)
+        else:
+            # Fresh launch (D-16)
+            async def _launch(connection: iterm2.Connection) -> None:
+                write_pid(profile.name)
+                await _create_hq_window(connection, profile)
+            iterm2.run_until_complete(_launch, True)
 
 
 def launch_picker() -> None:
