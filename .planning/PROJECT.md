@@ -20,20 +20,20 @@ One command gets you from terminal to working with an agent in any project — a
 - [x] `hq` launches a split-pane iTerm2 layout: sidebar (left) + agent panel (right) — Validated in Phase 2: Profiles & Sidebar
 - [x] Sidebar is a Rich TUI showing all profiles, projects, and active sessions in a tree view — Validated in Phase 2: Profiles & Sidebar
 - [x] Navigate sidebar with keyboard (j/k, Enter to select, q to quit) — Validated in Phase 2: Profiles & Sidebar
+- [x] Launch Claude Code, Codex, or other CLI agents in any registered project — Validated in Phase 3: Agent Sessions
+- [x] Session launch offers "new session" or "resume" — resume shows list of recent sessions with timestamps — Validated in Phase 3: Agent Sessions
+- [x] Run multiple agents concurrently across projects and within the same project — Validated in Phase 3: Agent Sessions
+- [x] Each agent runs in its own tmux window — right panel switches between them via sidebar selection — Validated in Phase 3: Agent Sessions
+- [x] Switch between running agent sessions by selecting them in the sidebar — Validated in Phase 3: Agent Sessions
+- [x] View session history per project — Validated in Phase 3: Agent Sessions
+- [x] Process cleanup on exit — all tmux sessions and agent processes terminated, no orphans — Validated in Phase 3: Agent Sessions
 
 ### Active
 
-- [ ] Launch Claude Code, Codex, or other CLI agents in any registered project
-- [ ] Session launch offers "new session" or "resume" — resume shows list of recent sessions with timestamps
-- [ ] Run multiple agents concurrently across projects and within the same project
-- [ ] Each agent runs in its own tmux window — right panel switches between them via sidebar selection
 - [ ] Agent status tracking via Claude Code hooks (working, waiting for approval, idle, errored)
 - [ ] Status indicators in sidebar next to each session showing agent state
 - [ ] Config inspector view — view any project's CLAUDE.md rules, loaded skills, hooks, MCP servers
 - [ ] Cross-profile overview visible directly in the sidebar tree
-- [ ] Switch between running agent sessions by selecting them in the sidebar
-- [ ] View session history per project
-- [ ] Process cleanup on exit — all tmux sessions and agent processes terminated, no orphans
 - [x] Simple config file (~/.config/hq/config.yaml)
 - [ ] No onboarding wizard — first run shows empty state, user adds first profile
 - [x] `hq doctor` checks iTerm2 running, Python API enabled, tmux installed, dependencies present
@@ -83,7 +83,7 @@ One command gets you from terminal to working with an agent in any project — a
 | YAML config | Human-readable, hand-editable, no database overhead | Validated Phase 1 |
 | No onboarding wizard | Power user tool, empty state is fine, add profiles manually | Validated Phase 2 |
 | Hooks for agent state | Claude Code hooks already fire on state changes — leverage existing infra | — Pending |
-| New/resume session choice | User wants explicit control, not auto-resume magic | — Pending |
+| New/resume session choice | User wants explicit control, not auto-resume magic | Validated Phase 3 |
 | No web terminal (xterm.js) | User prefers real iTerm2 terminal experience over web-based terminal emulation | — Pending |
 
 ## Evolution
@@ -104,4 +104,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-04-07 — Phase 2 (Profiles & Sidebar) complete: profile/project CRUD, Rich TUI sidebar, iTerm2 split-pane launcher*
+*Last updated: 2026-04-07 — Phase 3 (Agent Sessions) complete: agent launch/resume, sidebar state machine, session tree, hq stop, reattach detection*
