@@ -27,7 +27,10 @@ Decimal phases appear between their surrounding integers in numeric order.
   1. `hq doctor` runs and reports a clear pass/fail for each precondition: iTerm2 running, Python API enabled, tmux installed, and all Python dependencies present — with an actionable error message for each failure
   2. `~/.config/hq/config.yaml` is created on first run and validated against the Pydantic schema; malformed or corrupted configs are rejected with a clear error before any feature code runs
   3. `hq` is installable via `pip install` and the `hq` entry point is available in the user's PATH
-**Plans**: TBD
+**Plans:** 2 plans
+Plans:
+- [ ] 01-01-PLAN.md — Project scaffold, CLI entry point, config system with Pydantic validation
+- [ ] 01-02-PLAN.md — Doctor command with 4 precondition checks and tests
 
 ### Phase 2: Profiles & Sidebar
 **Goal**: Users can manage profiles and projects and see everything at a glance in the persistent sidebar
@@ -71,7 +74,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Foundation | 0/? | Not started | - |
+| 1. Foundation | 0/2 | Planned | - |
 | 2. Profiles & Sidebar | 0/? | Not started | - |
 | 3. Agent Sessions | 0/? | Not started | - |
 | 4. Status & Monitoring | 0/? | Not started | - |
