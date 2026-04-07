@@ -31,6 +31,16 @@ def main(
     """HQ - Agent Session Headquarters"""
 
 
+@app.command()
+def doctor() -> None:
+    """Check all preconditions: iTerm2, Python API, tmux, dependencies."""
+    from hq.doctor import run_doctor
+
+    checks = run_doctor()
+    all_ok = all(c.ok for c in checks)
+    raise typer.Exit(code=0 if all_ok else 1)
+
+
 def entry_point() -> None:
     """Entry point registered in pyproject.toml [project.scripts]."""
     app()
