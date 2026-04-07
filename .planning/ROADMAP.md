@@ -76,8 +76,8 @@ Plans:
   4. `hq inspect <project>` displays the project's CLAUDE.md rules, loaded skills, configured hooks, and MCP servers
 **Plans:** 2 plans
 Plans:
-- [ ] 04-01-PLAN.md — Status polling engine, sidebar badge integration, cross-profile footer, non-blocking keyboard loop
-- [ ] 04-02-PLAN.md — Config inspector: hq inspect command with CLAUDE.md, skills, hooks, MCP server discovery
+- [x] 04-01-PLAN.md — Status polling engine, sidebar badge integration, cross-profile footer, non-blocking keyboard loop
+- [x] 04-02-PLAN.md — Config inspector: hq inspect command with CLAUDE.md, skills, hooks, MCP server discovery
 **UI hint**: yes
 
 ## Progress
