@@ -82,6 +82,36 @@ def doctor() -> None:
     raise typer.Exit(code=0 if all_ok else 1)
 
 
+@app.command()
+def stop(
+    profile_name: Annotated[str, typer.Argument(help="Profile to stop")],
+    yes: Annotated[
+        bool,
+        typer.Option("--yes", "-y", help="Skip confirmation prompt"),
+    ] = False,
+) -> None:
+    """Stop a profile and terminate all running agents."""
+    from hq.launcher import stop_profile
+
+    name_display = profile_name.upper()
+
+    if not yes:
+        confirm = typer.confirm(
+            f"Stop profile {name_display} and terminate all running agents?",
+            default=False,
+        )
+        if not confirm:
+            console.print("Aborted.")
+            raise typer.Exit(0)
+
+    try:
+        stop_profile(profile_name)
+        console.print(f"Stopping {name_display}... done.")
+    except ValueError as e:
+        console.print(f"[red]Error:[/] {e}")
+        raise typer.Exit(1)
+
+
 @app.command("_sidebar", hidden=True)
 def _sidebar_cmd(
     profile_name: Annotated[str, typer.Argument(help="Profile to display in sidebar")],

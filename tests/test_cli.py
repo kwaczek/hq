@@ -19,7 +19,7 @@ runner = CliRunner()
 
 def test_stop_aborts_on_no_confirmation() -> None:
     """hq stop PROFILE aborts when user declines the confirmation prompt."""
-    with patch("hq.cli.stop_profile") as mock_stop:
+    with patch("hq.launcher.stop_profile") as mock_stop:
         result = runner.invoke(app, ["stop", "TESTPROF"], input="n\n")
 
     assert result.exit_code == 0
@@ -29,7 +29,7 @@ def test_stop_aborts_on_no_confirmation() -> None:
 
 def test_stop_yes_flag_skips_confirmation() -> None:
     """hq stop PROFILE --yes skips the confirmation prompt and stops the profile."""
-    with patch("hq.cli.stop_profile") as mock_stop:
+    with patch("hq.launcher.stop_profile") as mock_stop:
         result = runner.invoke(app, ["stop", "TESTPROF", "--yes"])
 
     assert result.exit_code == 0
@@ -39,7 +39,7 @@ def test_stop_yes_flag_skips_confirmation() -> None:
 
 def test_stop_short_yes_flag_skips_confirmation() -> None:
     """hq stop PROFILE -y skips the confirmation prompt."""
-    with patch("hq.cli.stop_profile") as mock_stop:
+    with patch("hq.launcher.stop_profile") as mock_stop:
         result = runner.invoke(app, ["stop", "TESTPROF", "-y"])
 
     assert result.exit_code == 0
@@ -48,7 +48,7 @@ def test_stop_short_yes_flag_skips_confirmation() -> None:
 
 def test_stop_nonexistent_profile_shows_error() -> None:
     """hq stop NONEXISTENT shows an error message when profile is not found."""
-    with patch("hq.cli.stop_profile", side_effect=ValueError("Profile NONEXISTENT not found")):
+    with patch("hq.launcher.stop_profile", side_effect=ValueError("Profile NONEXISTENT not found")):
         result = runner.invoke(app, ["stop", "NONEXISTENT", "--yes"])
 
     assert result.exit_code == 1
@@ -57,7 +57,7 @@ def test_stop_nonexistent_profile_shows_error() -> None:
 
 def test_stop_proceeds_on_yes_confirmation() -> None:
     """hq stop PROFILE proceeds when user confirms with y."""
-    with patch("hq.cli.stop_profile") as mock_stop:
+    with patch("hq.launcher.stop_profile") as mock_stop:
         result = runner.invoke(app, ["stop", "TESTPROF"], input="y\n")
 
     assert result.exit_code == 0

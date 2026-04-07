@@ -161,6 +161,61 @@ async def _focus_existing_window(
     return False
 
 
+def stop_profile(profile_name: str) -> None:
+    """Terminate all agents and kill the tmux session for a profile (D-15).
+
+    Walks the process tree of every pane in the hq-{PROFILE} tmux session,
+    terminates all child processes (recursive), then kills the tmux session.
+    Finally clears the PID file.
+
+    Raises ValueError if profile not found in config or no tmux session exists.
+    """
+    import libtmux
+    import psutil
+
+    # Verify profile exists in config
+    config = load_config()
+    profile = find_profile(config, profile_name)
+    if profile is None:
+        raise ValueError(f"Profile {profile_name.upper()} not found")
+
+    # Find the tmux session
+    tmux_session_name = f"hq-{profile.name}"
+    try:
+        server = libtmux.Server()
+        sessions = list(server.sessions.filter(session_name=tmux_session_name))
+    except Exception:
+        sessions = []
+
+    if not sessions:
+        raise ValueError(f"No running session found for {profile.name}")
+
+    for session in sessions:
+        # Kill all agent processes in all panes (process tree, recursive)
+        for window in session.windows:
+            for pane in window.panes:
+                pid_str = pane.pane_pid
+                if pid_str:
+                    try:
+                        proc = psutil.Process(int(pid_str))
+                        children = proc.children(recursive=True)
+                        for child in children:
+                            try:
+                                child.terminate()
+                            except psutil.NoSuchProcess:
+                                pass
+                        proc.terminate()
+                    except psutil.NoSuchProcess:
+                        pass
+                    except (ValueError, TypeError):
+                        pass  # invalid PID string
+        # Kill the tmux session (closes all windows, detaches all clients)
+        session.kill()
+
+    # Clean up PID file
+    clear_pid(profile.name)
+
+
 def launch_profile(profile_name: str) -> None:
     """Launch the split-pane HQ window for a profile.
 
