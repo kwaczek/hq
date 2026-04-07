@@ -6,9 +6,11 @@ import typer
 
 from hq import __version__
 from hq.profile_cli import profile_app
+from hq.project_cli import project_app
 
 app = typer.Typer(no_args_is_help=True)
 app.add_typer(profile_app, name="profile")
+app.add_typer(project_app, name="project")
 
 
 def _version_callback(value: bool) -> None:
