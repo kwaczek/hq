@@ -144,3 +144,104 @@ def test_launch_picker_invalid_choice_exits() -> None:
         with pytest.raises(SystemExit) as exc_info:
             launcher_mod.launch_picker()
     assert exc_info.value.code == 1
+
+
+# ---------------------------------------------------------------------------
+# detect_existing_tmux_session (D-14, Pattern 6)
+# ---------------------------------------------------------------------------
+
+
+def test_detect_existing_tmux_session_returns_true_when_session_exists() -> None:
+    """detect_existing_tmux_session returns True when hq-PROFILE session exists."""
+    mock_session = MagicMock()
+    mock_sessions = [mock_session]
+
+    mock_server = MagicMock()
+    mock_server.sessions.filter.return_value = mock_sessions
+
+    with patch("libtmux.Server", return_value=mock_server):
+        result = launcher_mod.detect_existing_tmux_session("TESTPROF")
+
+    assert result is True
+    mock_server.sessions.filter.assert_called_once_with(session_name="hq-TESTPROF")
+
+
+def test_detect_existing_tmux_session_returns_false_when_no_session() -> None:
+    """detect_existing_tmux_session returns False when no matching session exists."""
+    mock_server = MagicMock()
+    mock_server.sessions.filter.return_value = []
+
+    with patch("libtmux.Server", return_value=mock_server):
+        result = launcher_mod.detect_existing_tmux_session("TESTPROF")
+
+    assert result is False
+
+
+def test_detect_existing_tmux_session_returns_false_on_exception() -> None:
+    """detect_existing_tmux_session returns False when libtmux raises (e.g., tmux not running)."""
+    with patch("libtmux.Server", side_effect=Exception("tmux not running")):
+        result = launcher_mod.detect_existing_tmux_session("TESTPROF")
+
+    assert result is False
+
+
+# ---------------------------------------------------------------------------
+# _create_hq_window: sentinel window name (Pitfall 5)
+# ---------------------------------------------------------------------------
+
+
+def test_create_hq_window_names_welcome_window_with_sentinel() -> None:
+    """_create_hq_window sends __hq_welcome__ sentinel in the tmux new-session command."""
+    import inspect
+    import ast
+
+    source = inspect.getsource(launcher_mod._create_hq_window)
+    assert "__hq_welcome__" in source, (
+        "_create_hq_window must name the welcome window __hq_welcome__ (Pitfall 5)"
+    )
+
+
+# ---------------------------------------------------------------------------
+# launch_profile: reattach vs fresh-launch (D-14, D-16)
+# ---------------------------------------------------------------------------
+
+
+def test_launch_profile_reattaches_when_tmux_session_exists() -> None:
+    """launch_profile calls iterm2.run_until_complete with reattach path when session exists."""
+    import iterm2
+
+    mock_profile = MagicMock()
+    mock_profile.name = "TESTPROF"
+    mock_config = MagicMock()
+
+    with patch("hq.launcher.run_doctor_gate", return_value=True), \
+         patch("hq.launcher.load_config", return_value=mock_config), \
+         patch("hq.launcher.find_profile", return_value=mock_profile), \
+         patch("hq.launcher.is_instance_running", return_value=False), \
+         patch("hq.launcher.detect_existing_tmux_session", return_value=True), \
+         patch("hq.launcher.write_pid"), \
+         patch.object(iterm2, "run_until_complete") as mock_run:
+        launcher_mod.launch_profile("TESTPROF")
+
+    mock_run.assert_called_once()
+    assert mock_run.call_args[0][1] is True
+
+
+def test_launch_profile_fresh_launch_when_no_tmux_session() -> None:
+    """launch_profile calls iterm2.run_until_complete with fresh-launch path when no session."""
+    import iterm2
+
+    mock_profile = MagicMock()
+    mock_profile.name = "TESTPROF"
+    mock_config = MagicMock()
+
+    with patch("hq.launcher.run_doctor_gate", return_value=True), \
+         patch("hq.launcher.load_config", return_value=mock_config), \
+         patch("hq.launcher.find_profile", return_value=mock_profile), \
+         patch("hq.launcher.is_instance_running", return_value=False), \
+         patch("hq.launcher.detect_existing_tmux_session", return_value=False), \
+         patch("hq.launcher.write_pid"), \
+         patch.object(iterm2, "run_until_complete") as mock_run:
+        launcher_mod.launch_profile("TESTPROF")
+
+    mock_run.assert_called_once()
