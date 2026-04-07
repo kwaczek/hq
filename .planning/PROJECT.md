@@ -14,15 +14,15 @@ One command gets you from terminal to working with an agent in any project — a
 
 - [x] `hq doctor` checks iTerm2 running, Python API enabled, tmux installed, dependencies present — Validated in Phase 1: Foundation
 - [x] Simple config file (~/.config/hq/config.yaml) — Validated in Phase 1: Foundation
+- [x] Create named profiles (PERSONAL, BUSINESS, CLIENTS) each mapped to a root folder — Validated in Phase 2: Profiles & Sidebar
+- [x] Each profile has a color from a preset palette, applied as visual indicator in the sidebar — Validated in Phase 2: Profiles & Sidebar
+- [x] Manually register projects within a profile (any subfolder at any depth under profile root) — Validated in Phase 2: Profiles & Sidebar
+- [x] `hq` launches a split-pane iTerm2 layout: sidebar (left) + agent panel (right) — Validated in Phase 2: Profiles & Sidebar
+- [x] Sidebar is a Rich TUI showing all profiles, projects, and active sessions in a tree view — Validated in Phase 2: Profiles & Sidebar
+- [x] Navigate sidebar with keyboard (j/k, Enter to select, q to quit) — Validated in Phase 2: Profiles & Sidebar
 
 ### Active
 
-- [ ] Create named profiles (PERSONAL, BUSINESS, CLIENTS) each mapped to a root folder
-- [ ] Each profile has a color from a preset palette, applied as visual indicator in the sidebar
-- [ ] Manually register projects within a profile (any subfolder at any depth under profile root)
-- [ ] `hq` launches a split-pane iTerm2 layout: sidebar (left) + agent panel (right)
-- [ ] Sidebar is a Rich TUI showing all profiles, projects, and active sessions in a tree view
-- [ ] Navigate sidebar with keyboard (j/k, Enter to select, q to quit)
 - [ ] Launch Claude Code, Codex, or other CLI agents in any registered project
 - [ ] Session launch offers "new session" or "resume" — resume shows list of recent sessions with timestamps
 - [ ] Run multiple agents concurrently across projects and within the same project
@@ -74,14 +74,14 @@ One command gets you from terminal to working with an agent in any project — a
 
 | Decision | Rationale | Outcome |
 |----------|-----------|---------|
-| Split-pane layout (sidebar + tmux panel) | Always-visible sidebar is essential for multi-agent awareness. Real terminal > embedded/web terminal. | — Pending |
-| tmux for agent session management | iTerm2 panes can't swap content; tmux windows can switch instantly while sessions keep running | — Pending |
-| Rich TUI sidebar | Full control over sidebar rendering, keyboard navigation, live updates. Runs in left iTerm2 pane. | — Pending |
-| Color-coded profiles | Visual instant recognition of which workspace context a session belongs to | — Pending |
-| Manual project registration | Explicit > implicit, avoids noise from non-project folders | — Pending |
-| Python stack | iTerm2 Python API + libtmux are Python-native, zero friction | — Pending |
-| YAML config | Human-readable, hand-editable, no database overhead | — Pending |
-| No onboarding wizard | Power user tool, empty state is fine, add profiles manually | — Pending |
+| Split-pane layout (sidebar + tmux panel) | Always-visible sidebar is essential for multi-agent awareness. Real terminal > embedded/web terminal. | Validated Phase 2 |
+| tmux for agent session management | iTerm2 panes can't swap content; tmux windows can switch instantly while sessions keep running | Validated Phase 2 |
+| Rich TUI sidebar | Full control over sidebar rendering, keyboard navigation, live updates. Runs in left iTerm2 pane. | Validated Phase 2 |
+| Color-coded profiles | Visual instant recognition of which workspace context a session belongs to | Validated Phase 2 |
+| Manual project registration | Explicit > implicit, avoids noise from non-project folders | Validated Phase 2 |
+| Python stack | iTerm2 Python API + libtmux are Python-native, zero friction | Validated Phase 1 |
+| YAML config | Human-readable, hand-editable, no database overhead | Validated Phase 1 |
+| No onboarding wizard | Power user tool, empty state is fine, add profiles manually | Validated Phase 2 |
 | Hooks for agent state | Claude Code hooks already fire on state changes — leverage existing infra | — Pending |
 | New/resume session choice | User wants explicit control, not auto-resume magic | — Pending |
 | No web terminal (xterm.js) | User prefers real iTerm2 terminal experience over web-based terminal emulation | — Pending |
@@ -104,4 +104,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-04-07 — Phase 1 (Foundation) complete: installable CLI, config system, doctor command*
+*Last updated: 2026-04-07 — Phase 2 (Profiles & Sidebar) complete: profile/project CRUD, Rich TUI sidebar, iTerm2 split-pane launcher*
