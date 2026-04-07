@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import os
 import select
 import sys
+import termios
 import time
+import tty
 from dataclasses import dataclass, field
 from enum import Enum, auto
 from pathlib import Path
@@ -446,7 +449,11 @@ def _launch_new_session(
         return
     agent_cmd = _get_agent_command(profile)
     expanded = build_agent_command(agent_cmd, str(abs_path))
-    window_name = f"__hq_new__{proj.name}"  # type: ignore[attr-defined]
+    # Use a short unique suffix so multiple new sessions don't collide
+    import hashlib  # noqa: PLC0415
+
+    suffix = hashlib.sha1(f"{proj.name}{time.monotonic()}".encode()).hexdigest()[:6]  # type: ignore[attr-defined]  # noqa: S324
+    window_name = f"{proj.name}:{suffix}"  # type: ignore[attr-defined]
     try:
         win = tmux_session.new_window(  # type: ignore[attr-defined]
             window_name=window_name,
@@ -455,6 +462,7 @@ def _launch_new_session(
         )
         win.active_pane.send_keys(expanded, enter=True)
         state.active_windows[window_name] = proj.name  # type: ignore[attr-defined]
+        win.select()  # auto-focus the new session in the right panel
     except Exception:
         pass
 
@@ -483,6 +491,7 @@ def _launch_resume_session(
         )
         win.active_pane.send_keys(resume_cmd, enter=True)
         state.active_windows[window_name] = proj.name  # type: ignore[attr-defined]
+        win.select()  # auto-focus the resumed session in the right panel
     except Exception:
         pass
 
@@ -572,25 +581,53 @@ def run_sidebar(profile: Profile) -> None:
     POLL_INTERVAL = 2.0
     KEY_TIMEOUT = 0.1  # 100ms select timeout
 
-    with Live(
-        render_sidebar(profile, state),
-        screen=True,
-        refresh_per_second=10,
-    ) as live:
-        while True:
-            # Non-blocking key read with 100ms timeout (RESEARCH Pattern 3)
-            ready = select.select([sys.stdin.fileno()], [], [], KEY_TIMEOUT)
-            if ready[0]:
-                key = readchar.readkey()
-                if key == "q":
-                    # D-13: exit the Live context; tmux session and agents keep running
-                    break
-                handle_key(key, state, profile, tmux_session)
+    # Put terminal in cbreak mode so keypresses are captured immediately
+    # without echoing to screen, while keeping output processing intact
+    # for Rich rendering. Raw mode breaks Rich output (\n → \r\n lost).
+    fd = sys.stdin.fileno()
+    old_settings = termios.tcgetattr(fd)
+    try:
+        tty.setcbreak(fd)
+        with Live(
+            render_sidebar(profile, state),
+            screen=True,
+            refresh_per_second=10,
+        ) as live:
+            while True:
+                # Non-blocking key read with 100ms timeout (RESEARCH Pattern 3)
+                ready = select.select([fd], [], [], KEY_TIMEOUT)
+                if ready[0]:
+                    ch = os.read(fd, 1)
+                    if not ch:
+                        continue
+                    # Handle escape sequences (arrow keys, etc.)
+                    if ch == b"\x1b":
+                        # Check if more bytes follow (escape sequence)
+                        more = select.select([fd], [], [], 0.05)
+                        if more[0]:
+                            ch += os.read(fd, 10)
+                    key = ch.decode("utf-8", errors="replace")
+                    # Map common escape sequences to readchar constants
+                    if key == "\x1b[A":
+                        key = readchar.key.UP
+                    elif key == "\x1b[B":
+                        key = readchar.key.DOWN
+                    elif key == "\x1b":
+                        key = readchar.key.ESC
+                    elif key == "\r":
+                        key = "\r"
 
-            # Poll event files every 2 seconds (D-01)
-            now = time.monotonic()
-            if now - last_poll >= POLL_INTERVAL:
-                state.agent_statuses = poller.poll(state.active_windows, tmux_session)
-                last_poll = now
+                    if key == "q":
+                        # D-13: exit the Live context; tmux session and agents keep running
+                        break
+                    handle_key(key, state, profile, tmux_session)
 
-            live.update(render_sidebar(profile, state))
+                # Poll event files every 2 seconds (D-01)
+                now = time.monotonic()
+                if now - last_poll >= POLL_INTERVAL:
+                    state.agent_statuses = poller.poll(state.active_windows, tmux_session)
+                    last_poll = now
+
+                live.update(render_sidebar(profile, state))
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
