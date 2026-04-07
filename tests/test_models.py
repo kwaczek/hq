@@ -280,6 +280,90 @@ class TestRemoveProject:
             remove_project(config, "PERSONAL", "nonexistent")
 
 
+class TestAgentModel:
+    def test_agent_validates_with_name_and_command(self):
+        from hq.models import Agent
+
+        a = Agent(name="claude", command="claude")
+        assert a.name == "claude"
+        assert a.command == "claude"
+
+    def test_agent_with_session_id_placeholder_in_command(self):
+        from hq.models import Agent
+
+        a = Agent(name="claude", command="claude --resume {session_id}")
+        assert "{session_id}" in a.command
+
+    def test_agent_requires_name(self):
+        from hq.models import Agent
+        from pydantic import ValidationError
+
+        with pytest.raises(ValidationError):
+            Agent(command="claude")  # type: ignore[call-arg]
+
+    def test_agent_requires_command(self):
+        from hq.models import Agent
+        from pydantic import ValidationError
+
+        with pytest.raises(ValidationError):
+            Agent(name="claude")  # type: ignore[call-arg]
+
+    def test_hq_config_default_agents_contains_claude(self):
+        from hq.models import HQConfig
+
+        config = HQConfig()
+        assert len(config.agents) == 1
+        assert config.agents[0].name == "claude"
+        assert config.agents[0].command == "claude"
+
+    def test_hq_config_explicit_agents_preserved(self):
+        from hq.models import HQConfig, Agent
+
+        config = HQConfig(
+            agents=[
+                Agent(name="claude", command="claude"),
+                Agent(name="codex", command="codex {project_path}"),
+            ]
+        )
+        assert len(config.agents) == 2
+        assert config.agents[1].name == "codex"
+
+    def test_default_yaml_contains_agents_section(self):
+        from hq.config import _DEFAULT_YAML
+
+        assert "agents:" in _DEFAULT_YAML
+        assert "command: claude" in _DEFAULT_YAML
+
+    def test_save_config_round_trips_agents(self, tmp_path):
+        from hq.models import HQConfig, Agent
+        from hq.config import save_config, load_config
+
+        config_path = tmp_path / "config.yaml"
+        config = HQConfig(
+            agents=[
+                Agent(name="claude", command="claude"),
+                Agent(name="codex", command="codex {project_path}"),
+            ]
+        )
+        save_config(config, config_path)
+        loaded = load_config(config_path)
+        assert len(loaded.agents) == 2
+        assert loaded.agents[0].name == "claude"
+        assert loaded.agents[1].name == "codex"
+        assert loaded.agents[1].command == "codex {project_path}"
+
+    def test_load_config_with_agents_yaml(self, tmp_path):
+        from hq.config import load_config
+
+        config_path = tmp_path / "config.yaml"
+        config_path.write_text(
+            "schema_version: 1\nprofiles: []\nagents:\n  - name: claude\n    command: claude\n"
+        )
+        loaded = load_config(config_path)
+        assert len(loaded.agents) == 1
+        assert loaded.agents[0].name == "claude"
+
+
 class TestSaveConfigWithProfiles:
     def test_save_config_round_trips_profiles(self, tmp_path):
         from hq.models import HQConfig, Profile, Project

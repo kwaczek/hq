@@ -17,6 +17,9 @@ _DEFAULT_YAML = """\
 # https://github.com/miro/hq
 schema_version: 1
 profiles: []
+agents:
+  - name: claude
+    command: claude
 """
 
 
@@ -60,6 +63,7 @@ def save_config(config: HQConfig, path: Path | None = None) -> None:
         existing = {}
     existing["schema_version"] = config.schema_version
     existing["profiles"] = [p.model_dump() for p in config.profiles]
+    existing["agents"] = [a.model_dump() for a in config.agents]
     with p.open("w") as f:
         yaml.dump(existing, f)
 

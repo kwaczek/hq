@@ -44,8 +44,16 @@ class Profile(BaseModel):
         return v
 
 
+class Agent(BaseModel):
+    """A configured agent command (per D-03)."""
+
+    name: str
+    command: str  # supports {project_path}, {session_id} placeholders
+
+
 class HQConfig(BaseModel):
     """Root configuration schema for ~/.config/hq/config.yaml."""
 
     schema_version: int = 1
     profiles: list[Profile] = []
+    agents: list[Agent] = [Agent(name="claude", command="claude")]
