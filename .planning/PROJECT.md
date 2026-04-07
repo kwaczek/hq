@@ -2,7 +2,7 @@
 
 ## What This Is
 
-A Python CLI tool that turns iTerm2 into a unified command center for managing AI coding agent sessions across workspace profiles. You type `hq open personal` and a color-coded iTerm2 window opens with your projects — pick one, launch Claude or Codex, and you're working. Manages multiple concurrent agents, session resumption, and gives you a visual overview of all active work.
+A Python CLI tool that turns iTerm2 into a unified command center for managing AI coding agent sessions. One iTerm2 window splits into two: a persistent Rich TUI sidebar on the left showing all profiles, projects, and live agent status — and a tmux-managed panel on the right where real agent sessions run. Select a session in the sidebar, the right panel switches instantly. You see everything at a glance without leaving your terminal.
 
 ## Core Value
 
@@ -17,32 +17,35 @@ One command gets you from terminal to working with an agent in any project — a
 ### Active
 
 - [ ] Create named profiles (PERSONAL, BUSINESS, CLIENTS) each mapped to a root folder
-- [ ] Each profile has a color from a preset palette, applied as iTerm2 window tint
+- [ ] Each profile has a color from a preset palette, applied as visual indicator in the sidebar
 - [ ] Manually register projects within a profile (any subfolder at any depth under profile root)
-- [ ] Profile picker on `hq open` — lists all profiles with colors
-- [ ] Profile-per-window — each profile opens its own iTerm2 window
+- [ ] `hq` launches a split-pane iTerm2 layout: sidebar (left) + agent panel (right)
+- [ ] Sidebar is a Rich TUI showing all profiles, projects, and active sessions in a tree view
+- [ ] Navigate sidebar with keyboard (j/k, Enter to select, q to quit)
 - [ ] Launch Claude Code, Codex, or other CLI agents in any registered project
 - [ ] Session launch offers "new session" or "resume" — resume shows list of recent sessions with timestamps
 - [ ] Run multiple agents concurrently across projects and within the same project
-- [ ] Each agent session gets its own iTerm2 tab within the profile window
+- [ ] Each agent runs in its own tmux window — right panel switches between them via sidebar selection
 - [ ] Agent status tracking via Claude Code hooks (working, waiting for approval, idle, errored)
-- [ ] Status badges on iTerm2 tabs showing agent state
-- [ ] Config inspector dashboard — view any project's CLAUDE.md rules, loaded skills, hooks, MCP servers
-- [ ] Cross-project overview of entire setup across all profiles
-- [ ] Switch between running sessions via iTerm2 tabs
+- [ ] Status indicators in sidebar next to each session showing agent state
+- [ ] Config inspector view — view any project's CLAUDE.md rules, loaded skills, hooks, MCP servers
+- [ ] Cross-profile overview visible directly in the sidebar tree
+- [ ] Switch between running agent sessions by selecting them in the sidebar
 - [ ] View session history per project
-- [ ] Process cleanup on exit — no orphan agents
+- [ ] Process cleanup on exit — all tmux sessions and agent processes terminated, no orphans
 - [ ] Simple config file (~/.config/hq/config.yaml)
 - [ ] No onboarding wizard — first run shows empty state, user adds first profile
+- [ ] `hq doctor` checks iTerm2 running, Python API enabled, tmux installed, dependencies present
 
 ### Out of Scope
 
 - Autopilot routing between agents — v2 feature, not core to session management
-- GUI beyond iTerm2 — iTerm2's native UI is the interface, no custom GUI
+- Web-based terminal (xterm.js) — real iTerm2 terminal experience is non-negotiable
 - Cross-platform support — iTerm2 is macOS only, that's the target
 - Plugin system — keep it simple, no extensibility framework
 - Auto-discovery of projects — user explicitly registers projects, no scanning
 - Session persistence across terminal restarts — v2 if needed
+- Separate GUI app (Electron/Tauri) — everything stays in iTerm2
 
 ## Context
 
@@ -51,12 +54,16 @@ One command gets you from terminal to working with an agent in any project — a
 - User already has extensive Claude Code hooks (status-hook.sh fires on SessionStart, Stop, PermissionRequest, SubagentStart, etc.) — these can feed agent state tracking
 - User has a custom statusline.sh that reads session data and API usage
 - Claude Code stores session data in ~/.claude/projects/ as JSONL files — session resume reads these
-- iTerm2 Python API (iterm2 pip package) is the native scripting interface for window/tab/color control
+- iTerm2 Python API (iterm2 pip package) for window/pane creation and layout control
+- tmux manages agent sessions underneath — enables instant switching without killing sessions
+- libtmux (Python) provides programmatic tmux control from the sidebar
+- Inspired by CLI Deck's sidebar+panel layout but native terminal instead of web-based xterm.js
 - Target user: the developer who built this tooling (dogfooding)
 
 ## Constraints
 
-- **Stack**: Python — iTerm2 Python API is Python-native, no fighting the platform
+- **Stack**: Python — iTerm2 Python API and libtmux are Python-native
+- **Terminal multiplexer**: tmux — manages agent sessions, enables switching without killing processes
 - **Config format**: YAML (~/.config/hq/config.yaml) — human-readable, easy to hand-edit
 - **Distribution**: pip install or brew — standard Python packaging
 - **Platform**: macOS only (iTerm2 dependency)
@@ -66,14 +73,17 @@ One command gets you from terminal to working with an agent in any project — a
 
 | Decision | Rationale | Outcome |
 |----------|-----------|---------|
-| Profile-per-window | Mental model: one window = one context, less tab confusion | — Pending |
-| Color-coded profiles | Visual instant recognition of which workspace you're in | — Pending |
+| Split-pane layout (sidebar + tmux panel) | Always-visible sidebar is essential for multi-agent awareness. Real terminal > embedded/web terminal. | — Pending |
+| tmux for agent session management | iTerm2 panes can't swap content; tmux windows can switch instantly while sessions keep running | — Pending |
+| Rich TUI sidebar | Full control over sidebar rendering, keyboard navigation, live updates. Runs in left iTerm2 pane. | — Pending |
+| Color-coded profiles | Visual instant recognition of which workspace context a session belongs to | — Pending |
 | Manual project registration | Explicit > implicit, avoids noise from non-project folders | — Pending |
-| Python stack | iTerm2 Python API is native Python, zero friction | — Pending |
+| Python stack | iTerm2 Python API + libtmux are Python-native, zero friction | — Pending |
 | YAML config | Human-readable, hand-editable, no database overhead | — Pending |
 | No onboarding wizard | Power user tool, empty state is fine, add profiles manually | — Pending |
 | Hooks for agent state | Claude Code hooks already fire on state changes — leverage existing infra | — Pending |
 | New/resume session choice | User wants explicit control, not auto-resume magic | — Pending |
+| No web terminal (xterm.js) | User prefers real iTerm2 terminal experience over web-based terminal emulation | — Pending |
 
 ## Evolution
 
@@ -93,4 +103,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-04-06 after initialization*
+*Last updated: 2026-04-07 after UX model revision (sidebar+tmux)*
