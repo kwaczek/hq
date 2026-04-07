@@ -13,10 +13,12 @@ from hq.sidebar import (
     RICH_COLOR_MAP,
     SidebarMode,
     SidebarState,
+    _build_status_summary,
     handle_key,
     render_sidebar,
     rich_color,
 )
+from hq.status import AgentStatus
 
 
 def _render_to_str(profile: Profile, state: SidebarState | int | None = None, *, selected: int | None = None) -> str:
@@ -499,3 +501,159 @@ def test_state_machine_new_session_no_tmux() -> None:
     result = handle_key("\r", state, profile, tmux_session=None)
     # Should return to PROJECT_LIST even without tmux
     assert result.mode == SidebarMode.PROJECT_LIST
+
+
+# ---------------------------------------------------------------------------
+# Phase 4: SidebarState.agent_statuses field
+# ---------------------------------------------------------------------------
+
+
+def test_sidebar_state_has_agent_statuses_field() -> None:
+    """SidebarState has agent_statuses field defaulting to empty dict."""
+    state = SidebarState()
+    assert hasattr(state, "agent_statuses")
+    assert state.agent_statuses == {}
+
+
+def test_sidebar_state_agent_statuses_default_is_dict() -> None:
+    """Two SidebarState instances have independent agent_statuses dicts."""
+    state1 = SidebarState()
+    state2 = SidebarState()
+    state1.agent_statuses["win1"] = AgentStatus.WORKING
+    assert "win1" not in state2.agent_statuses
+
+
+# ---------------------------------------------------------------------------
+# Phase 4: _build_status_summary
+# ---------------------------------------------------------------------------
+
+
+def test_build_status_summary_empty_when_no_statuses() -> None:
+    """_build_status_summary() returns empty string when no statuses."""
+    assert _build_status_summary({}) == ""
+
+
+def test_build_status_summary_empty_when_all_offline() -> None:
+    """_build_status_summary() returns empty string when all sessions are OFFLINE."""
+    statuses = {
+        "win1": AgentStatus.OFFLINE,
+        "win2": AgentStatus.OFFLINE,
+    }
+    assert _build_status_summary(statuses) == ""
+
+
+def test_build_status_summary_working_and_idle() -> None:
+    """_build_status_summary() returns '(2: 1● 1○)' for 1 WORKING + 1 IDLE."""
+    statuses = {
+        "win1": AgentStatus.WORKING,
+        "win2": AgentStatus.IDLE,
+    }
+    result = _build_status_summary(statuses)
+    assert result == "  (2: 1[green]●[/green] 1[yellow]○[/yellow])"
+
+
+def test_build_status_summary_working_only() -> None:
+    """_build_status_summary() returns '(1: 1●)' for 1 WORKING."""
+    statuses = {"win1": AgentStatus.WORKING}
+    result = _build_status_summary(statuses)
+    assert "(1:" in result
+    assert "[green]●[/green]" in result
+
+
+def test_build_status_summary_excludes_errored_from_active_check() -> None:
+    """_build_status_summary() only shows when WORKING or IDLE present (ERRORED alone = no summary)."""
+    statuses = {"win1": AgentStatus.ERRORED}
+    result = _build_status_summary(statuses)
+    assert result == ""
+
+
+def test_build_status_summary_includes_errored_in_total_when_active_present() -> None:
+    """_build_status_summary() includes ERRORED count when WORKING/IDLE are also present."""
+    statuses = {
+        "win1": AgentStatus.WORKING,
+        "win2": AgentStatus.ERRORED,
+    }
+    result = _build_status_summary(statuses)
+    # Total is 2 (working + errored), active check passes because WORKING present
+    assert "(2:" in result
+    assert "[red]✘[/red]" in result
+
+
+# ---------------------------------------------------------------------------
+# Phase 4: render_sidebar with status badges
+# ---------------------------------------------------------------------------
+
+
+def test_render_sidebar_session_node_shows_offline_badge_by_default() -> None:
+    """render_sidebar() with empty agent_statuses shows dim offline badge for session nodes."""
+    profile = _make_profile(
+        projects=[{"name": "my-app", "path": "my-app"}]
+    )
+    state = SidebarState(
+        mode=SidebarMode.PROJECT_LIST,
+        project_index=0,
+        active_windows={"my-app:abc123": "my-app"},
+        agent_statuses={},  # empty -> OFFLINE default
+    )
+    output = _render_to_str(profile, state)
+    # Should NOT contain the old static ◎
+    assert "◎" not in output, f"Should not contain static ◎:\n{output}"
+    # Should contain the offline badge character ◌
+    assert "◌" in output, f"Expected offline badge ◌ in output:\n{output}"
+
+
+def test_render_sidebar_session_node_shows_working_badge() -> None:
+    """render_sidebar() with WORKING status shows [green]●[/green] on session node."""
+    profile = _make_profile(
+        projects=[{"name": "my-app", "path": "my-app"}]
+    )
+    state = SidebarState(
+        mode=SidebarMode.PROJECT_LIST,
+        project_index=0,
+        active_windows={"my-app:abc123": "my-app"},
+        agent_statuses={"my-app:abc123": AgentStatus.WORKING},
+    )
+    output = _render_to_str(profile, state)
+    assert "◎" not in output, f"Should not contain static ◎:\n{output}"
+    # The green ● badge should appear (Rich renders it as colored ●)
+    assert "●" in output, f"Expected working badge ● in output:\n{output}"
+
+
+def test_render_sidebar_session_node_shows_errored_badge() -> None:
+    """render_sidebar() with ERRORED status shows ✘ on session node."""
+    profile = _make_profile(
+        projects=[{"name": "my-app", "path": "my-app"}]
+    )
+    state = SidebarState(
+        mode=SidebarMode.PROJECT_LIST,
+        project_index=0,
+        active_windows={"my-app:abc123": "my-app"},
+        agent_statuses={"my-app:abc123": AgentStatus.ERRORED},
+    )
+    output = _render_to_str(profile, state)
+    assert "◎" not in output, f"Should not contain static ◎:\n{output}"
+    assert "✘" in output, f"Expected errored badge ✘ in output:\n{output}"
+
+
+def test_render_sidebar_no_static_circle_in_sidebar() -> None:
+    """The static ◎ character should not appear anywhere in sidebar output."""
+    profile = _make_profile(
+        projects=[
+            {"name": "my-app", "path": "my-app"},
+            {"name": "other", "path": "other"},
+        ]
+    )
+    state = SidebarState(
+        mode=SidebarMode.PROJECT_LIST,
+        project_index=0,
+        active_windows={
+            "my-app:abc123": "my-app",
+            "other:def456": "other",
+        },
+        agent_statuses={
+            "my-app:abc123": AgentStatus.IDLE,
+            "other:def456": AgentStatus.WORKING,
+        },
+    )
+    output = _render_to_str(profile, state)
+    assert "◎" not in output, f"Static ◎ should be gone from all session nodes:\n{output}"

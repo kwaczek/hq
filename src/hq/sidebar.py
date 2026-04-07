@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import select
+import sys
 import time
 from dataclasses import dataclass, field
 from enum import Enum, auto
@@ -19,6 +21,7 @@ from hq.agents import build_agent_command
 from hq.config import load_config
 from hq.models import Profile
 from hq.sessions import SessionInfo, list_sessions
+from hq.status import AgentStatus, BADGE, StatusPoller, get_other_profile_summaries
 
 # Rich has no named "orange" — map to RGB per UI-SPEC
 RICH_COLOR_MAP: dict[str, str] = {
@@ -50,6 +53,7 @@ class SidebarState:
     resume_index: int = 0           # which session in resume list
     sessions: dict[str, list] = field(default_factory=dict)  # project_name -> [SessionInfo]
     active_windows: dict[str, str] = field(default_factory=dict)  # window_name -> project_name
+    agent_statuses: dict[str, "AgentStatus"] = field(default_factory=dict)  # window_name -> AgentStatus
 
 
 # ---------------------------------------------------------------------------
@@ -81,6 +85,32 @@ def _build_flat_items(
 # ---------------------------------------------------------------------------
 
 
+def _build_status_summary(agent_statuses: dict[str, AgentStatus]) -> str:
+    """Build compact status count string: '  (3: 2● 1○)' per D-07.
+
+    Only rendered when at least one session is WORKING or IDLE.
+    OFFLINE sessions are excluded from the total count.
+    """
+    if not agent_statuses:
+        return ""
+    working = sum(1 for s in agent_statuses.values() if s == AgentStatus.WORKING)
+    idle = sum(1 for s in agent_statuses.values() if s == AgentStatus.IDLE)
+    errored = sum(1 for s in agent_statuses.values() if s == AgentStatus.ERRORED)
+    # Only show when at least one session is WORKING or IDLE (per UI-SPEC)
+    active = working + idle
+    if active == 0:
+        return ""
+    total = working + idle + errored  # exclude OFFLINE from total count
+    parts = []
+    if working:
+        parts.append(f"{working}[green]●[/green]")
+    if idle:
+        parts.append(f"{idle}[yellow]○[/yellow]")
+    if errored:
+        parts.append(f"{errored}[red]✘[/red]")
+    return f"  ({total}: {' '.join(parts)})"
+
+
 def render_sidebar(profile: Profile, state: SidebarState | int) -> RenderableType:
     """Render the sidebar tree for the given profile and state.
 
@@ -96,8 +126,9 @@ def render_sidebar(profile: Profile, state: SidebarState | int) -> RenderableTyp
 
     rc = rich_color(profile.color)
 
-    # Profile header: bold {color} dot + name
-    tree = Tree(f"[bold {rc}]● {profile.name}[/bold {rc}]")
+    # Profile header: bold {color} dot + name + compact status count (D-07)
+    status_summary = _build_status_summary(_state.agent_statuses)
+    tree = Tree(f"[bold {rc}]● {profile.name}[/bold {rc}]{status_summary}")
 
     if not profile.projects:
         # Empty state
@@ -111,6 +142,46 @@ def render_sidebar(profile: Profile, state: SidebarState | int) -> RenderableTyp
         elif _state.mode == SidebarMode.RESUME_LIST:
             _render_resume_list(tree, profile, _state)
 
+    # Cross-profile footer (D-09, D-10)
+    footer_lines: list[Text] = []
+    other_profiles = get_other_profile_summaries(profile.name)
+    if other_profiles:
+        footer_lines.append(Text("─" * 17, style="dim"))
+        for op in other_profiles:
+            counts = op["counts"]
+            total_active = sum(
+                v for k, v in counts.items()
+                if k in (AgentStatus.WORKING, AgentStatus.IDLE, AgentStatus.ERRORED)
+            )
+            if total_active == 0:
+                continue
+            # Determine dominant badge (WORKING > IDLE > ERRORED > OFFLINE)
+            if counts.get(AgentStatus.WORKING, 0) > 0:
+                dom_badge = BADGE[AgentStatus.WORKING]
+            elif counts.get(AgentStatus.IDLE, 0) > 0:
+                dom_badge = BADGE[AgentStatus.IDLE]
+            elif counts.get(AgentStatus.ERRORED, 0) > 0:
+                dom_badge = BADGE[AgentStatus.ERRORED]
+            else:
+                dom_badge = BADGE[AgentStatus.OFFLINE]
+            # Build count parts
+            count_parts = []
+            w = counts.get(AgentStatus.WORKING, 0)
+            i = counts.get(AgentStatus.IDLE, 0)
+            e = counts.get(AgentStatus.ERRORED, 0)
+            if w:
+                count_parts.append(f"{w}●")
+            if i:
+                count_parts.append(f"{i}○")
+            if e:
+                count_parts.append(f"{e}✘")
+            agent_word = "agent" if total_active == 1 else "agents"
+            line = (
+                f"{dom_badge} {op['name'].upper()}   "
+                f"{total_active} {agent_word} ({' '.join(count_parts)})"
+            )
+            footer_lines.append(Text.from_markup(f"[dim]{line}[/dim]"))
+
     # Help footer — updated for Phase 3 to include Esc  back (per UI-SPEC Copywriting Contract)
     footer = Text(
         "j/k  navigate   Enter  select   Esc  back   q  quit",
@@ -120,12 +191,25 @@ def render_sidebar(profile: Profile, state: SidebarState | int) -> RenderableTyp
     # Sidebar panel wrapping the tree
     sidebar_panel = Panel(tree, border_style="dim")
 
-    # Layout: tree panel at top (ratio=1), footer at bottom (size=1)
-    layout = Layout()
-    layout.split_column(
-        Layout(sidebar_panel, name="tree", ratio=1),
-        Layout(footer, name="footer", size=1),
-    )
+    # Build cross-profile footer panel if there are other profiles to show
+    if footer_lines:
+        from rich.console import Group  # noqa: PLC0415
+
+        cross_profile_group = Group(*footer_lines)
+        cross_profile_panel = Panel(cross_profile_group, border_style="dim", padding=(0, 1))
+        layout = Layout()
+        layout.split_column(
+            Layout(sidebar_panel, name="tree", ratio=1),
+            Layout(cross_profile_panel, name="cross_profile", size=len(footer_lines) + 2),
+            Layout(footer, name="footer", size=1),
+        )
+    else:
+        # Layout: tree panel at top (ratio=1), footer at bottom (size=1)
+        layout = Layout()
+        layout.split_column(
+            Layout(sidebar_panel, name="tree", ratio=1),
+            Layout(footer, name="footer", size=1),
+        )
 
     return layout
 
@@ -168,11 +252,13 @@ def _render_project_list(
         if proj_idx_for_session is None:
             continue
         is_selected = state.project_index == flat_idx
-        # Format: [green]◎[/green] {window_name}
+        # Dynamic status badge per D-06, UI-SPEC Session Nodes
+        agent_status = state.agent_statuses.get(wname, AgentStatus.OFFLINE)
+        badge = BADGE[agent_status]
         if is_selected:
-            session_label = f"[bold][green]◎[/green] {wname}[/bold]"
+            session_label = f"[bold]{badge} {wname}[/bold]"
         else:
-            session_label = f"[green]◎[/green] {wname}"
+            session_label = f"{badge} {wname}"
         project_node = project_nodes.get(proj_idx_for_session)
         if project_node is not None:
             project_node.add(session_label)  # type: ignore[attr-defined]
@@ -479,18 +565,32 @@ def run_sidebar(profile: Profile) -> None:
     if tmux_session is not None:
         _rebuild_active_windows(state, profile, tmux_session)
 
+    # Initialize status poller (D-01)
+    poller = StatusPoller()
+    poller.cleanup_stale()  # D-03: clean stale event files on startup
+    last_poll = 0.0
+    POLL_INTERVAL = 2.0
+    KEY_TIMEOUT = 0.1  # 100ms select timeout
+
     with Live(
         render_sidebar(profile, state),
         screen=True,
         refresh_per_second=10,
     ) as live:
         while True:
-            key = readchar.readkey()
+            # Non-blocking key read with 100ms timeout (RESEARCH Pattern 3)
+            ready = select.select([sys.stdin.fileno()], [], [], KEY_TIMEOUT)
+            if ready[0]:
+                key = readchar.readkey()
+                if key == "q":
+                    # D-13: exit the Live context; tmux session and agents keep running
+                    break
+                handle_key(key, state, profile, tmux_session)
 
-            if key == "q":
-                # D-13: exit the Live context; tmux session and agents keep running
-                break
-
-            handle_key(key, state, profile, tmux_session)
+            # Poll event files every 2 seconds (D-01)
+            now = time.monotonic()
+            if now - last_poll >= POLL_INTERVAL:
+                state.agent_statuses = poller.poll(state.active_windows, tmux_session)
+                last_poll = now
 
             live.update(render_sidebar(profile, state))
