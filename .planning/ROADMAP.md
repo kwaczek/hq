@@ -58,7 +58,12 @@ Plans:
   2. Session launch offers "new session" or "resume" — the resume list shows recent sessions with timestamps, and resuming correctly follows JSONL compaction chains to the right conversation head
   3. Multiple agents run concurrently across different projects and within the same project — each in its own tmux window, all listed in the sidebar
   4. When `hq` exits, all tmux sessions and agent processes are terminated with no orphan processes remaining
-**Plans**: TBD
+**Plans:** 3 plans
+Plans:
+- [ ] 03-01-PLAN.md — Data layer: Agent config model, JSONL session parser, agent command builder
+- [ ] 03-02-PLAN.md — Sidebar state machine: inline menus, session tree, agent launch, tmux window switching
+- [ ] 03-03-PLAN.md — Launcher reattach detection and hq stop command with process cleanup
+**UI hint**: yes
 
 ### Phase 4: Status & Monitoring
 **Goal**: Users can see live agent state in the sidebar and inspect any project's configuration
@@ -80,5 +85,5 @@ Phases execute in numeric order: 1 → 2 → 3 → 4
 |-------|----------------|--------|-----------|
 | 1. Foundation | 2/2 | Complete | 2026-04-07 |
 | 2. Profiles & Sidebar | 0/3 | Planned | - |
-| 3. Agent Sessions | 0/? | Not started | - |
+| 3. Agent Sessions | 0/3 | Planned | - |
 | 4. Status & Monitoring | 0/? | Not started | - |
