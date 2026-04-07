@@ -3,6 +3,7 @@
 from typing import Annotated, Optional
 
 import typer
+from rich.console import Console
 
 from hq import __version__
 from hq.profile_cli import profile_app
@@ -11,6 +12,8 @@ from hq.project_cli import project_app
 app = typer.Typer(no_args_is_help=True)
 app.add_typer(profile_app, name="profile")
 app.add_typer(project_app, name="project")
+
+console = Console()
 
 
 def _version_callback(value: bool) -> None:
@@ -43,6 +46,22 @@ def doctor() -> None:
     checks = run_doctor()
     all_ok = all(c.ok for c in checks)
     raise typer.Exit(code=0 if all_ok else 1)
+
+
+@app.command("_sidebar", hidden=True)
+def _sidebar_cmd(
+    profile_name: Annotated[str, typer.Argument(help="Profile to display in sidebar")],
+) -> None:
+    """Internal: run the sidebar TUI for a profile. Called by the launcher."""
+    from hq.config import find_profile, load_config
+    from hq.sidebar import run_sidebar
+
+    config = load_config()
+    profile = find_profile(config, profile_name)
+    if profile is None:
+        console.print(f"[red]Error:[/] Profile {profile_name.upper()} not found.")
+        raise typer.Exit(1)
+    run_sidebar(profile)
 
 
 def entry_point() -> None:
