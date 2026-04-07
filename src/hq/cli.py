@@ -2,15 +2,30 @@
 
 from typing import Annotated, Optional
 
+import click
 import typer
+import typer.core
 from rich.console import Console
 
 from hq import __version__
 from hq.profile_cli import profile_app
 from hq.project_cli import project_app
 
-# no_args_is_help removed — bare `hq` shows profile picker (D-07, Pitfall 7)
-app = typer.Typer()
+
+class _HQGroup(typer.core.TyperGroup):
+    """Treat unknown subcommands as profile names for ``hq PROFILE``."""
+
+    def parse_args(self, ctx: click.Context, args: list[str]) -> list[str]:
+        if args and not args[0].startswith("-"):
+            maybe_cmd = args[0]
+            if self.get_command(ctx, maybe_cmd) is None:
+                ctx.ensure_object(dict)
+                ctx.obj = {"profile_name": maybe_cmd}
+                args = list(args[1:])
+        return super().parse_args(ctx, args)
+
+
+app = typer.Typer(cls=_HQGroup)
 app.add_typer(profile_app, name="profile")
 app.add_typer(project_app, name="project")
 
@@ -23,7 +38,7 @@ def _version_callback(value: bool) -> None:
         raise typer.Exit()
 
 
-@app.callback(invoke_without_command=True, context_settings={"allow_extra_args": True, "ignore_unknown_options": True})
+@app.callback(invoke_without_command=True)
 def main(
     ctx: typer.Context,
     version: Annotated[
@@ -43,9 +58,10 @@ def main(
     Run with a profile name to launch directly: hq PERSONAL
     """
     if ctx.invoked_subcommand is not None:
-        return  # delegate to profile/project/doctor subcommands
-    # ctx.args contains any extra positional args (the profile name, if given)
-    profile_name: Optional[str] = ctx.args[0] if ctx.args else None
+        return
+    profile_name: str | None = None
+    if ctx.obj and isinstance(ctx.obj, dict):
+        profile_name = ctx.obj.get("profile_name")
     if profile_name is None:
         from hq.launcher import launch_picker
 
