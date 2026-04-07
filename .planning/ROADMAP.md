@@ -60,9 +60,9 @@ Plans:
   4. When `hq` exits, all tmux sessions and agent processes are terminated with no orphan processes remaining
 **Plans:** 3 plans
 Plans:
-- [ ] 03-01-PLAN.md — Data layer: Agent config model, JSONL session parser, agent command builder
-- [ ] 03-02-PLAN.md — Sidebar state machine: inline menus, session tree, agent launch, tmux window switching
-- [ ] 03-03-PLAN.md — Launcher reattach detection and hq stop command with process cleanup
+- [x] 03-01-PLAN.md — Data layer: Agent config model, JSONL session parser, agent command builder
+- [x] 03-02-PLAN.md — Sidebar state machine: inline menus, session tree, agent launch, tmux window switching
+- [x] 03-03-PLAN.md — Launcher reattach detection and hq stop command with process cleanup
 **UI hint**: yes
 
 ### Phase 4: Status & Monitoring
