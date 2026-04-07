@@ -12,7 +12,8 @@ One command gets you from terminal to working with an agent in any project — a
 
 ### Validated
 
-(None yet — ship to validate)
+- [x] `hq doctor` checks iTerm2 running, Python API enabled, tmux installed, dependencies present — Validated in Phase 1: Foundation
+- [x] Simple config file (~/.config/hq/config.yaml) — Validated in Phase 1: Foundation
 
 ### Active
 
@@ -33,9 +34,9 @@ One command gets you from terminal to working with an agent in any project — a
 - [ ] Switch between running agent sessions by selecting them in the sidebar
 - [ ] View session history per project
 - [ ] Process cleanup on exit — all tmux sessions and agent processes terminated, no orphans
-- [ ] Simple config file (~/.config/hq/config.yaml)
+- [x] Simple config file (~/.config/hq/config.yaml)
 - [ ] No onboarding wizard — first run shows empty state, user adds first profile
-- [ ] `hq doctor` checks iTerm2 running, Python API enabled, tmux installed, dependencies present
+- [x] `hq doctor` checks iTerm2 running, Python API enabled, tmux installed, dependencies present
 
 ### Out of Scope
 
@@ -103,4 +104,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-04-07 after UX model revision (sidebar+tmux)*
+*Last updated: 2026-04-07 — Phase 1 (Foundation) complete: installable CLI, config system, doctor command*
