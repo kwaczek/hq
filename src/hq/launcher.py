@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 # Module-level imports for functions that need to be patchable in tests.
@@ -47,8 +48,11 @@ async def _create_hq_window(
         left_session.preferred_size = iterm2.util.Size(sidebar_cols, grid.height)
         await tab.async_update_layout()
 
-    # Start sidebar in left pane via hq _sidebar command
-    await left_session.async_send_text(f"hq _sidebar {profile.name}\n")
+    # Start sidebar in left pane — use the full path to the hq executable
+    # since the new iTerm2 pane won't have the project virtualenv activated
+    import sys
+    hq_bin = Path(sys.executable).parent / "hq"
+    await left_session.async_send_text(f"{hq_bin} _sidebar {profile.name}\n")
 
     # Set up tmux session in right pane (D-18 welcome message)
     tmux_session_name = f"hq-{profile.name}"
