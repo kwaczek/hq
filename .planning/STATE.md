@@ -66,6 +66,10 @@ Recent decisions affecting current work:
 - Architecture revised 2026-04-07: switched from iTerm2 tabs/windows to split-pane sidebar+tmux model
 - tmux added as core dependency (libtmux for programmatic control from sidebar)
 
+### Roadmap Evolution
+
+- Phase 5 added: Panel Focus & Session Naming — focus switching between sidebar and agent panel, auto-name sessions from Claude Code conversation content
+
 ### Pending Todos
 
 None yet.
