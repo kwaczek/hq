@@ -63,3 +63,40 @@ def test_stop_proceeds_on_yes_confirmation() -> None:
     assert result.exit_code == 0
     assert "done" in result.output.lower()
     mock_stop.assert_called_once_with("TESTPROF")
+
+
+# ---------------------------------------------------------------------------
+# hq inspect: command registration and behavior
+# ---------------------------------------------------------------------------
+
+
+def test_inspect_calls_run_inspector_with_project_arg(tmp_path: pytest.TempdirFactory) -> None:
+    """hq inspect <path> calls run_inspector with the given path."""
+    with patch("hq.inspector.run_inspector") as mock_inspect:
+        result = runner.invoke(app, ["inspect", "/some/project/path"])
+
+    assert result.exit_code == 0
+    mock_inspect.assert_called_once_with("/some/project/path")
+
+
+def test_inspect_shows_error_and_exits_1_on_value_error() -> None:
+    """hq inspect <name> prints error message and exits with code 1 when ValueError is raised."""
+    with patch("hq.inspector.run_inspector", side_effect=ValueError('Project "fake" not found. Run `hq project list` to see registered projects.')):
+        result = runner.invoke(app, ["inspect", "fake"])
+
+    assert result.exit_code == 1
+    assert "Error" in result.output
+
+
+def test_inspect_appears_in_help_output() -> None:
+    """hq --help output includes the inspect command."""
+    result = runner.invoke(app, ["--help"])
+    assert result.exit_code == 0
+    assert "inspect" in result.output
+
+
+def test_inspect_help_shows_project_argument() -> None:
+    """hq inspect --help shows the project argument description."""
+    result = runner.invoke(app, ["inspect", "--help"])
+    assert result.exit_code == 0
+    assert "Project name or path to inspect" in result.output

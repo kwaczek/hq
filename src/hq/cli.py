@@ -112,6 +112,20 @@ def stop(
         raise typer.Exit(1)
 
 
+@app.command()
+def inspect(
+    project: Annotated[str, typer.Argument(help="Project name or path to inspect")],
+) -> None:
+    """Show effective Claude Code configuration for a project."""
+    from hq.inspector import run_inspector
+
+    try:
+        run_inspector(project)
+    except ValueError as e:
+        console.print(f"[red]Error:[/] {e}")
+        raise typer.Exit(1)
+
+
 @app.command("_sidebar", hidden=True)
 def _sidebar_cmd(
     profile_name: Annotated[str, typer.Argument(help="Profile to display in sidebar")],
