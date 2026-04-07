@@ -29,8 +29,8 @@ Decimal phases appear between their surrounding integers in numeric order.
   3. `hq` is installable via `pip install` and the `hq` entry point is available in the user's PATH
 **Plans:** 2 plans
 Plans:
-- [ ] 01-01-PLAN.md — Project scaffold, CLI entry point, config system with Pydantic validation
-- [ ] 01-02-PLAN.md — Doctor command with 4 precondition checks and tests
+- [x] 01-01-PLAN.md — Project scaffold, CLI entry point, config system with Pydantic validation
+- [x] 01-02-PLAN.md — Doctor command with 4 precondition checks and tests
 
 ### Phase 2: Profiles & Sidebar
 **Goal**: Users can manage profiles and projects and see everything at a glance in the persistent sidebar
