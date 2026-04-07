@@ -593,7 +593,7 @@ def load_config(path: Path = _CONFIG_PATH) -> HQConfig:
 
 ---
 
-## Open Questions
+## Open Questions (RESOLVED)
 
 1. **Minimum tmux version for doctor check**
    - What we know: tmux 3.6a is installed on dev machine; Phase 1 only checks presence
