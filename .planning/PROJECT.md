@@ -30,10 +30,10 @@ One command gets you from terminal to working with an agent in any project — a
 
 ### Active
 
-- [ ] Agent status tracking via Claude Code hooks (working, waiting for approval, idle, errored)
-- [ ] Status indicators in sidebar next to each session showing agent state
-- [ ] Config inspector view — view any project's CLAUDE.md rules, loaded skills, hooks, MCP servers
-- [ ] Cross-profile overview visible directly in the sidebar tree
+- [x] Agent status tracking via Claude Code hooks (working, waiting for approval, idle, errored) — Validated in Phase 4: Status & Monitoring
+- [x] Status indicators in sidebar next to each session showing agent state — Validated in Phase 4: Status & Monitoring
+- [x] Config inspector view — view any project's CLAUDE.md rules, loaded skills, hooks, MCP servers — Validated in Phase 4: Status & Monitoring
+- [x] Cross-profile overview visible directly in the sidebar tree — Validated in Phase 4: Status & Monitoring
 - [x] Simple config file (~/.config/hq/config.yaml)
 - [ ] No onboarding wizard — first run shows empty state, user adds first profile
 - [x] `hq doctor` checks iTerm2 running, Python API enabled, tmux installed, dependencies present
@@ -82,7 +82,7 @@ One command gets you from terminal to working with an agent in any project — a
 | Python stack | iTerm2 Python API + libtmux are Python-native, zero friction | Validated Phase 1 |
 | YAML config | Human-readable, hand-editable, no database overhead | Validated Phase 1 |
 | No onboarding wizard | Power user tool, empty state is fine, add profiles manually | Validated Phase 2 |
-| Hooks for agent state | Claude Code hooks already fire on state changes — leverage existing infra | — Pending |
+| Hooks for agent state | Claude Code hooks already fire on state changes — leverage existing infra | Validated Phase 4 |
 | New/resume session choice | User wants explicit control, not auto-resume magic | Validated Phase 3 |
 | No web terminal (xterm.js) | User prefers real iTerm2 terminal experience over web-based terminal emulation | — Pending |
 
@@ -104,4 +104,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-04-07 — Phase 3 (Agent Sessions) complete: agent launch/resume, sidebar state machine, session tree, hq stop, reattach detection*
+*Last updated: 2026-04-07 — Phase 4 (Status & Monitoring) complete: StatusPoller with event-file-driven agent state, live sidebar badges, cross-profile footer, non-blocking poll loop, hq inspect command*
