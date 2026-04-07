@@ -42,7 +42,11 @@ Plans:
   3. User can navigate the sidebar with j/k to move, Enter to select, and q to quit cleanly without leaving orphan processes
   4. User can create, edit, and remove profiles (name, root folder, color from preset palette) and register/unregister projects within a profile — all changes persist immediately in config
   5. Selecting a session entry in the sidebar switches the right panel to that agent's tmux window instantly
-**Plans**: TBD
+**Plans:** 3 plans
+Plans:
+- [ ] 02-01-PLAN.md — Data layer: Pydantic Profile/Project models, config CRUD helpers, profile and project CLI subcommands
+- [ ] 02-02-PLAN.md — Sidebar TUI: Rich tree rendering, readchar keyboard navigation, hidden _sidebar command
+- [ ] 02-03-PLAN.md — Launcher: iTerm2 split-pane window, tmux session, CLI callback rewrite, profile picker, doctor gate
 **UI hint**: yes
 
 ### Phase 3: Agent Sessions
@@ -74,7 +78,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Foundation | 0/2 | Planned | - |
-| 2. Profiles & Sidebar | 0/? | Not started | - |
+| 1. Foundation | 2/2 | Complete | 2026-04-07 |
+| 2. Profiles & Sidebar | 0/3 | Planned | - |
 | 3. Agent Sessions | 0/? | Not started | - |
 | 4. Status & Monitoring | 0/? | Not started | - |
