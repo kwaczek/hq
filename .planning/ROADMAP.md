@@ -74,7 +74,11 @@ Plans:
   2. The sidebar tree shows a status indicator next to each active session reflecting its current agent state
   3. All profiles and all sessions across profiles are visible simultaneously in the sidebar tree — one screen gives complete situational awareness
   4. `hq inspect <project>` displays the project's CLAUDE.md rules, loaded skills, configured hooks, and MCP servers
-**Plans**: TBD
+**Plans:** 2 plans
+Plans:
+- [ ] 04-01-PLAN.md — Status polling engine, sidebar badge integration, cross-profile footer, non-blocking keyboard loop
+- [ ] 04-02-PLAN.md — Config inspector: hq inspect command with CLAUDE.md, skills, hooks, MCP server discovery
+**UI hint**: yes
 
 ## Progress
 
@@ -86,4 +90,4 @@ Phases execute in numeric order: 1 → 2 → 3 → 4
 | 1. Foundation | 2/2 | Complete | 2026-04-07 |
 | 2. Profiles & Sidebar | 0/3 | Planned | - |
 | 3. Agent Sessions | 0/3 | Planned | - |
-| 4. Status & Monitoring | 0/? | Not started | - |
+| 4. Status & Monitoring | 0/2 | Planned | - |
