@@ -5,8 +5,10 @@ from typing import Annotated, Optional
 import typer
 
 from hq import __version__
+from hq.profile_cli import profile_app
 
 app = typer.Typer(no_args_is_help=True)
+app.add_typer(profile_app, name="profile")
 
 
 def _version_callback(value: bool) -> None:
