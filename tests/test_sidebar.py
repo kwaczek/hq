@@ -3,15 +3,34 @@
 from __future__ import annotations
 
 import io
+from datetime import datetime
 
 from rich.console import Console
 
 from hq.models import Profile, Project
-from hq.sidebar import RICH_COLOR_MAP, render_sidebar, rich_color
+from hq.sessions import SessionInfo
+from hq.sidebar import (
+    RICH_COLOR_MAP,
+    SidebarMode,
+    SidebarState,
+    handle_key,
+    render_sidebar,
+    rich_color,
+)
 
 
-def _render_to_str(profile: Profile, selected: int) -> str:
-    """Render the sidebar to a string using an off-screen Rich Console."""
+def _render_to_str(profile: Profile, state: SidebarState | int | None = None, *, selected: int | None = None) -> str:
+    """Render the sidebar to a string using an off-screen Rich Console.
+
+    Accepts either a SidebarState/int as positional ``state``, or the legacy
+    ``selected=N`` keyword argument for backward compat with existing tests.
+    """
+    if state is None and selected is not None:
+        _state: SidebarState | int = selected
+    elif state is not None:
+        _state = state
+    else:
+        _state = 0
     console = Console(
         file=io.StringIO(),
         width=80,
@@ -19,7 +38,7 @@ def _render_to_str(profile: Profile, selected: int) -> str:
         no_color=False,
         highlight=False,
     )
-    renderable = render_sidebar(profile, selected)
+    renderable = render_sidebar(profile, _state)
     console.print(renderable)
     return console.file.getvalue()  # type: ignore[attr-defined]
 
@@ -28,10 +47,28 @@ def _make_profile(
     name: str = "TESTPROF",
     color: str = "blue",
     projects: list[dict[str, str]] | None = None,
+    root: str = "/tmp/test",
 ) -> Profile:
     """Helper: create a Profile with optional projects."""
     proj_list = [Project(**p) for p in (projects or [])]
-    return Profile(name=name, root="/tmp/test", color=color, projects=proj_list)
+    return Profile(name=name, root=root, color=color, projects=proj_list)
+
+
+def _make_session_info(
+    session_id: str = "abc12345-0000-0000-0000-000000000000",
+    first_ts: datetime | None = None,
+    last_ts: datetime | None = None,
+    user_msg_count: int = 5,
+    last_prompt: str = "Fix the login bug",
+) -> SessionInfo:
+    """Helper: create a SessionInfo for testing."""
+    return SessionInfo(
+        session_id=session_id,
+        first_ts=first_ts or datetime(2026, 4, 6, 9, 11, 0),
+        last_ts=last_ts or datetime(2026, 4, 6, 9, 16, 0),
+        user_msg_count=user_msg_count,
+        last_prompt=last_prompt,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -55,7 +92,7 @@ def test_rich_color_map_contains_orange() -> None:
 
 
 # ---------------------------------------------------------------------------
-# render_sidebar with projects
+# render_sidebar with projects — legacy int API (backward compat)
 # ---------------------------------------------------------------------------
 
 
@@ -92,12 +129,8 @@ def test_render_sidebar_unselected_project_spaces() -> None:
         ]
     )
     output = _render_to_str(profile, selected=1)
-    # Unselected rows have 2-space indent before project name
     assert "project-a" in output, f"Expected 'project-a' in output:\n{output}"
     assert "project-c" in output, f"Expected 'project-c' in output:\n{output}"
-    # The selected project-b should NOT have a plain space prefix
-    # (it should have "> " instead)
-    # project-a should appear before project-b in output
     idx_a = output.find("project-a")
     idx_b = output.find("project-b")
     assert idx_a < idx_b, "project-a should appear before project-b"
@@ -153,23 +186,17 @@ def test_render_sidebar_empty_state_has_profile_name_in_hint() -> None:
 def test_render_sidebar_orange_color_in_markup() -> None:
     """Orange profile color should map to rgb(255,165,0) in Rich markup."""
     profile = _make_profile(color="orange", projects=[])
-    # Render with markup=True so color codes appear in output
     console = Console(
         file=io.StringIO(),
         width=80,
         force_terminal=True,
         no_color=False,
     )
-    renderable = render_sidebar(profile, selected=0)
-    # Use Console.out to capture raw markup by inspecting the renderable directly
-    # We verify the rich_color mapping was applied: Profile with orange color
-    # should use rgb(255,165,0)
+    renderable = render_sidebar(profile, 0)
     rc = rich_color("orange")
     assert rc == "rgb(255,165,0)"
-    # The profile header uses the rc value — check render succeeds without error
     console.print(renderable)
     output = console.file.getvalue()  # type: ignore[attr-defined]
-    # The rendered output should contain the profile name (TESTPROF by default)
     assert "TESTPROF" in output
 
 
@@ -187,7 +214,6 @@ def test_navigation_clamp_down_at_last() -> None:
     ]
     selected = len(projects) - 1  # already at last
 
-    # Simulate j key logic from run_sidebar
     max_index = max(0, len(projects) - 1)
     new_selected = min(selected + 1, max_index)
 
@@ -202,7 +228,6 @@ def test_navigation_clamp_up_at_first() -> None:
     ]
     selected = 0
 
-    # Simulate k key logic from run_sidebar
     new_selected = max(selected - 1, 0)
 
     assert new_selected == 0, "Should stay at first item"
@@ -233,11 +258,244 @@ def test_navigation_empty_profile_bounds() -> None:
     projects: list[Project] = []
     selected = 0
 
-    # j key logic
     max_index = max(0, len(projects) - 1)
     new_selected = min(selected + 1, max_index)
-    assert new_selected == 0  # no projects, stays at 0
+    assert new_selected == 0
 
-    # k key logic
     new_selected = max(selected - 1, 0)
     assert new_selected == 0
+
+
+# ---------------------------------------------------------------------------
+# New tests: Phase 3 state machine and rendering
+# ---------------------------------------------------------------------------
+
+
+def test_render_sidebar_project_menu_mode() -> None:
+    """PROJECT_MENU mode should show 'New session' and 'Resume session' inline."""
+    profile = _make_profile(
+        projects=[
+            {"name": "my-app", "path": "my-app"},
+            {"name": "other-project", "path": "other-project"},
+        ]
+    )
+    state = SidebarState(mode=SidebarMode.PROJECT_MENU, project_index=0, menu_index=0)
+    output = _render_to_str(profile, state)
+    assert "New session" in output, f"Expected 'New session' in output:\n{output}"
+    assert "Resume session" in output, f"Expected 'Resume session' in output:\n{output}"
+
+
+def test_render_sidebar_resume_list_mode() -> None:
+    """RESUME_LIST mode should show session entries under the selected project."""
+    profile = _make_profile(
+        projects=[
+            {"name": "my-app", "path": "my-app"},
+        ]
+    )
+    info = _make_session_info(last_prompt="Fix the login bug")
+    state = SidebarState(
+        mode=SidebarMode.RESUME_LIST,
+        project_index=0,
+        resume_index=0,
+        sessions={"my-app": [info]},
+    )
+    output = _render_to_str(profile, state)
+    assert "Fix the login bug" in output, f"Expected session entry in output:\n{output}"
+    assert "msgs" in output, f"Expected 'msgs' in output:\n{output}"
+
+
+def test_render_sidebar_session_nodes() -> None:
+    """Active session nodes should appear nested under their project in PROJECT_LIST."""
+    profile = _make_profile(
+        projects=[
+            {"name": "my-app", "path": "my-app"},
+        ]
+    )
+    state = SidebarState(
+        mode=SidebarMode.PROJECT_LIST,
+        project_index=0,
+        active_windows={"my-app:4239bb7c": "my-app"},
+    )
+    output = _render_to_str(profile, state)
+    assert "my-app:4239bb7c" in output, (
+        f"Expected session node 'my-app:4239bb7c' in output:\n{output}"
+    )
+
+
+def test_render_sidebar_empty_resume_list() -> None:
+    """RESUME_LIST mode with no sessions should show '(no sessions)' and Esc hint."""
+    profile = _make_profile(
+        projects=[
+            {"name": "my-app", "path": "my-app"},
+        ]
+    )
+    state = SidebarState(
+        mode=SidebarMode.RESUME_LIST,
+        project_index=0,
+        sessions={"my-app": []},
+    )
+    output = _render_to_str(profile, state)
+    assert "(no sessions)" in output, f"Expected '(no sessions)' in output:\n{output}"
+    assert "Press Esc to go back" in output, (
+        f"Expected 'Press Esc to go back' in output:\n{output}"
+    )
+
+
+def test_render_sidebar_help_footer_updated() -> None:
+    """Help footer should include 'Esc  back' in Phase 3."""
+    profile = _make_profile(
+        projects=[{"name": "my-app", "path": "my-app"}]
+    )
+    state = SidebarState()
+    output = _render_to_str(profile, state)
+    assert "Esc  back" in output, f"Expected 'Esc  back' in footer:\n{output}"
+
+
+def test_state_machine_project_list_to_menu() -> None:
+    """Enter on a project row transitions to PROJECT_MENU."""
+    profile = _make_profile(
+        projects=[
+            {"name": "my-app", "path": "my-app"},
+            {"name": "other-project", "path": "other-project"},
+        ]
+    )
+    state = SidebarState(mode=SidebarMode.PROJECT_LIST, project_index=0)
+    result = handle_key("\r", state, profile, tmux_session=None)
+    assert result.mode == SidebarMode.PROJECT_MENU, (
+        f"Expected PROJECT_MENU after Enter on project, got {result.mode}"
+    )
+    assert result.menu_index == 0, "menu_index should reset to 0 on menu open"
+
+
+def test_state_machine_menu_to_resume_list() -> None:
+    """Selecting 'Resume session' in PROJECT_MENU transitions to RESUME_LIST."""
+    profile = _make_profile(
+        projects=[
+            {"name": "my-app", "path": "/tmp/test/my-app"},
+        ]
+    )
+    state = SidebarState(
+        mode=SidebarMode.PROJECT_MENU,
+        project_index=0,
+        menu_index=1,  # "Resume session"
+    )
+    result = handle_key("\r", state, profile, tmux_session=None)
+    assert result.mode == SidebarMode.RESUME_LIST, (
+        f"Expected RESUME_LIST after selecting Resume, got {result.mode}"
+    )
+    assert result.resume_index == 0, "resume_index should reset to 0"
+
+
+def test_state_machine_esc_from_menu() -> None:
+    """Esc in PROJECT_MENU returns to PROJECT_LIST without side effects."""
+    import readchar as rc
+
+    profile = _make_profile(
+        projects=[{"name": "my-app", "path": "my-app"}]
+    )
+    state = SidebarState(mode=SidebarMode.PROJECT_MENU, project_index=0, menu_index=1)
+    result = handle_key(rc.key.ESC, state, profile, tmux_session=None)
+    assert result.mode == SidebarMode.PROJECT_LIST, (
+        f"Expected PROJECT_LIST after Esc from menu, got {result.mode}"
+    )
+
+
+def test_state_machine_esc_from_resume() -> None:
+    """Esc in RESUME_LIST returns to PROJECT_MENU."""
+    import readchar as rc
+
+    profile = _make_profile(
+        projects=[{"name": "my-app", "path": "my-app"}]
+    )
+    state = SidebarState(
+        mode=SidebarMode.RESUME_LIST,
+        project_index=0,
+        sessions={"my-app": []},
+    )
+    result = handle_key(rc.key.ESC, state, profile, tmux_session=None)
+    assert result.mode == SidebarMode.PROJECT_MENU, (
+        f"Expected PROJECT_MENU after Esc from resume list, got {result.mode}"
+    )
+
+
+def test_state_machine_menu_j_k_navigation() -> None:
+    """j/k in PROJECT_MENU moves menu_index, clamped at 0 and 1."""
+    profile = _make_profile(
+        projects=[{"name": "my-app", "path": "my-app"}]
+    )
+    state = SidebarState(mode=SidebarMode.PROJECT_MENU, project_index=0, menu_index=0)
+
+    # j moves down to 1
+    result = handle_key("j", state, profile)
+    assert result.menu_index == 1
+
+    # j again stays at 1 (clamp)
+    result = handle_key("j", state, profile)
+    assert result.menu_index == 1
+
+    # k moves up to 0
+    result = handle_key("k", state, profile)
+    assert result.menu_index == 0
+
+    # k again stays at 0 (clamp)
+    result = handle_key("k", state, profile)
+    assert result.menu_index == 0
+
+
+def test_state_machine_resume_list_j_k_navigation() -> None:
+    """j/k in RESUME_LIST moves resume_index, clamped at bounds."""
+    profile = _make_profile(
+        projects=[{"name": "my-app", "path": "my-app"}]
+    )
+    sessions = [
+        _make_session_info(),
+        _make_session_info(session_id="bcd23456-0000-0000-0000-000000000000"),
+    ]
+    state = SidebarState(
+        mode=SidebarMode.RESUME_LIST,
+        project_index=0,
+        resume_index=0,
+        sessions={"my-app": sessions},
+    )
+
+    # j moves down to 1
+    result = handle_key("j", state, profile)
+    assert result.resume_index == 1
+
+    # j again stays at 1 (clamp at last)
+    result = handle_key("j", state, profile)
+    assert result.resume_index == 1
+
+    # k moves up to 0
+    result = handle_key("k", state, profile)
+    assert result.resume_index == 0
+
+    # k again stays at 0 (clamp at first)
+    result = handle_key("k", state, profile)
+    assert result.resume_index == 0
+
+
+def test_render_sidebar_project_menu_selected_item_bold() -> None:
+    """Selected menu item should have bold '>' prefix, unselected dim '  ' prefix."""
+    profile = _make_profile(
+        projects=[{"name": "my-app", "path": "my-app"}]
+    )
+    state = SidebarState(mode=SidebarMode.PROJECT_MENU, project_index=0, menu_index=0)
+    output = _render_to_str(profile, state)
+    assert "> New session" in output, f"Expected '> New session' in output:\n{output}"
+    assert "Resume session" in output
+
+
+def test_state_machine_new_session_no_tmux() -> None:
+    """Selecting 'New session' with no tmux_session returns to PROJECT_LIST without error."""
+    profile = _make_profile(
+        projects=[{"name": "my-app", "path": "my-app"}]
+    )
+    state = SidebarState(
+        mode=SidebarMode.PROJECT_MENU,
+        project_index=0,
+        menu_index=0,
+    )
+    result = handle_key("\r", state, profile, tmux_session=None)
+    # Should return to PROJECT_LIST even without tmux
+    assert result.mode == SidebarMode.PROJECT_LIST

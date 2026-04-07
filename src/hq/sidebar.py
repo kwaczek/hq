@@ -1,6 +1,11 @@
-"""Rich TUI sidebar with keyboard navigation loop."""
+"""Rich TUI sidebar with keyboard navigation loop and state machine."""
 
 from __future__ import annotations
+
+import time
+from dataclasses import dataclass, field
+from enum import Enum, auto
+from pathlib import Path
 
 import readchar
 from rich.console import RenderableType
@@ -10,7 +15,10 @@ from rich.panel import Panel
 from rich.text import Text
 from rich.tree import Tree
 
+from hq.agents import build_agent_command
+from hq.config import load_config
 from hq.models import Profile
+from hq.sessions import SessionInfo, list_sessions
 
 # Rich has no named "orange" — map to RGB per UI-SPEC
 RICH_COLOR_MAP: dict[str, str] = {
@@ -23,33 +31,89 @@ def rich_color(color: str) -> str:
     return RICH_COLOR_MAP.get(color, color)
 
 
-def render_sidebar(profile: Profile, selected: int) -> RenderableType:
-    """Render the sidebar tree for the given profile and selection index.
+# ---------------------------------------------------------------------------
+# State machine types
+# ---------------------------------------------------------------------------
+
+
+class SidebarMode(Enum):
+    PROJECT_LIST = auto()  # Flat project list (Phase 2 baseline behavior)
+    PROJECT_MENU = auto()  # Inline "New session / Resume session" menu
+    RESUME_LIST = auto()   # Session resume list for a project
+
+
+@dataclass
+class SidebarState:
+    mode: SidebarMode = SidebarMode.PROJECT_LIST
+    project_index: int = 0          # which project row is selected
+    menu_index: int = 0             # which menu item (0=New, 1=Resume)
+    resume_index: int = 0           # which session in resume list
+    sessions: dict[str, list] = field(default_factory=dict)  # project_name -> [SessionInfo]
+    active_windows: dict[str, str] = field(default_factory=dict)  # window_name -> project_name
+
+
+# ---------------------------------------------------------------------------
+# Flat item list helpers
+# ---------------------------------------------------------------------------
+
+
+def _build_flat_items(
+    profile: Profile,
+    active_windows: dict[str, str],
+) -> list[tuple[str, int | str]]:
+    """Build a flat list of selectable items for PROJECT_LIST navigation.
+
+    Each item is a tuple of (type, value):
+      ("project", project_index) — a project row
+      ("session", window_name)  — a session node nested under a project
+    """
+    items: list[tuple[str, int | str]] = []
+    for i, proj in enumerate(profile.projects):
+        items.append(("project", i))
+        for wname, pname in active_windows.items():
+            if pname == proj.name:
+                items.append(("session", wname))
+    return items
+
+
+# ---------------------------------------------------------------------------
+# Rendering
+# ---------------------------------------------------------------------------
+
+
+def render_sidebar(profile: Profile, state: SidebarState | int) -> RenderableType:
+    """Render the sidebar tree for the given profile and state.
 
     Returns a renderable that can be passed to Live.update().
+
+    ``state`` can be a SidebarState (new API) or an int (legacy compat — treated as
+    SidebarState(project_index=state) in PROJECT_LIST mode).
     """
+    if isinstance(state, int):
+        _state = SidebarState(project_index=state)
+    else:
+        _state = state
+
     rc = rich_color(profile.color)
 
     # Profile header: bold {color} dot + name
     tree = Tree(f"[bold {rc}]● {profile.name}[/bold {rc}]")
 
     if not profile.projects:
-        # Empty state (D-13)
+        # Empty state
         tree.add("[dim](no projects)[/dim]")
         tree.add(f"[dim]Run: hq project add {profile.name} <name>[/dim]")
     else:
-        for i, proj in enumerate(profile.projects):
-            if i == selected:
-                # Selected row: "> " prefix, bold name (per UI-SPEC)
-                label = f"[bold]> {proj.name}[/bold]"
-            else:
-                # Unselected row: 2-space indent, plain name (per UI-SPEC)
-                label = f"  {proj.name}"
-            tree.add(label)
+        if _state.mode == SidebarMode.PROJECT_LIST:
+            _render_project_list(tree, profile, _state)
+        elif _state.mode == SidebarMode.PROJECT_MENU:
+            _render_project_menu(tree, profile, _state)
+        elif _state.mode == SidebarMode.RESUME_LIST:
+            _render_resume_list(tree, profile, _state)
 
-    # Help footer (always visible per UI-SPEC Claude's discretion)
+    # Help footer — updated for Phase 3 to include Esc  back (per UI-SPEC Copywriting Contract)
     footer = Text(
-        "j/k  navigate   Enter  select   q  quit   ?  help",
+        "j/k  navigate   Enter  select   Esc  back   q  quit",
         style="dim",
     )
 
@@ -66,16 +130,357 @@ def render_sidebar(profile: Profile, selected: int) -> RenderableType:
     return layout
 
 
+def _render_project_list(
+    tree: Tree,
+    profile: Profile,
+    state: SidebarState,
+) -> None:
+    """Render PROJECT_LIST mode: flat project list with optional session nodes."""
+    flat = _build_flat_items(profile, state.active_windows)
+
+    # First pass: build project-level Tree nodes and record their positions
+    project_nodes: dict[int, object] = {}
+    for item_type, item_value in flat:
+        if item_type == "project":
+            proj_idx = int(item_value)
+            flat_idx = flat.index(("project", proj_idx))
+            proj = profile.projects[proj_idx]
+            is_selected = state.project_index == flat_idx
+            if is_selected:
+                label = f"[bold]> {proj.name}[/bold]"
+            else:
+                label = f"  {proj.name}"
+            node = tree.add(label)
+            project_nodes[proj_idx] = node
+
+    # Second pass: add session nodes as children under their project nodes
+    for flat_idx, (item_type, item_value) in enumerate(flat):
+        if item_type != "session":
+            continue
+        wname = str(item_value)
+        pname = state.active_windows[wname]
+        # Find which project index owns this session
+        proj_idx_for_session = None
+        for pi, proj in enumerate(profile.projects):
+            if proj.name == pname:
+                proj_idx_for_session = pi
+                break
+        if proj_idx_for_session is None:
+            continue
+        is_selected = state.project_index == flat_idx
+        # Format: [green]◎[/green] {window_name}
+        if is_selected:
+            session_label = f"[bold][green]◎[/green] {wname}[/bold]"
+        else:
+            session_label = f"[green]◎[/green] {wname}"
+        project_node = project_nodes.get(proj_idx_for_session)
+        if project_node is not None:
+            project_node.add(session_label)  # type: ignore[attr-defined]
+
+
+def _render_project_menu(
+    tree: Tree,
+    profile: Profile,
+    state: SidebarState,
+) -> None:
+    """Render PROJECT_MENU mode: project list with inline menu under selected project."""
+    menu_items = ["New session", "Resume session"]
+    for i, proj in enumerate(profile.projects):
+        is_selected = state.project_index == i
+        if is_selected:
+            label = f"[bold]> {proj.name}[/bold]"
+            proj_node = tree.add(label)
+            for mi, menu_label in enumerate(menu_items):
+                if mi == state.menu_index:
+                    proj_node.add(f"[bold]> {menu_label}[/bold]")
+                else:
+                    proj_node.add(f"[dim]  {menu_label}[/dim]")
+        else:
+            tree.add(f"  {proj.name}")
+
+
+def _render_resume_list(
+    tree: Tree,
+    profile: Profile,
+    state: SidebarState,
+) -> None:
+    """Render RESUME_LIST mode: project list with session entries under selected project."""
+    for i, proj in enumerate(profile.projects):
+        is_selected = state.project_index == i
+        if is_selected:
+            label = f"[bold]> {proj.name}[/bold]"
+            proj_node = tree.add(label)
+            sessions = state.sessions.get(proj.name, [])
+            if not sessions:
+                proj_node.add("[dim](no sessions)[/dim]")
+                proj_node.add("[dim]Press Esc to go back[/dim]")
+            else:
+                for si, info in enumerate(sessions):
+                    is_sess_selected = si == state.resume_index
+                    entry = _format_resume_entry(info, is_sess_selected)
+                    proj_node.add(entry)
+        else:
+            tree.add(f"  {proj.name}")
+
+
+def _format_resume_entry(info: SessionInfo, selected: bool) -> str:
+    """Format a session entry for the resume list inline display."""
+    duration_mins = int((info.last_ts - info.first_ts).total_seconds() / 60)
+    ts_display = info.last_ts.strftime("%m-%d %H:%M")
+    prompt_preview = info.last_prompt[:30].replace("\n", " ") if info.last_prompt else "\u2014"
+    style = "bold" if selected else "dim"
+    prefix = ">" if selected else " "
+    return (
+        f"[{style}]{prefix} {ts_display}  {duration_mins}m  "
+        f"{info.user_msg_count} msgs  {prompt_preview}[/{style}]"
+    )
+
+
+# ---------------------------------------------------------------------------
+# State machine keyboard handler (extracted for testability)
+# ---------------------------------------------------------------------------
+
+
+def handle_key(
+    key: str,
+    state: SidebarState,
+    profile: Profile,
+    tmux_session: object | None = None,
+) -> SidebarState:
+    """Handle a single keypress and return the updated SidebarState.
+
+    ``tmux_session`` is a libtmux.Session object (optional; None in tests).
+    Side effects (tmux window creation, window.select()) are only executed
+    when tmux_session is provided.
+    """
+    flat = _build_flat_items(profile, state.active_windows)
+
+    if state.mode == SidebarMode.PROJECT_LIST:
+        if key in ("j", readchar.key.DOWN):
+            max_idx = max(0, len(flat) - 1)
+            state.project_index = min(state.project_index + 1, max_idx)
+
+        elif key in ("k", readchar.key.UP):
+            state.project_index = max(state.project_index - 1, 0)
+
+        elif key in ("\r", "\n"):
+            if state.project_index < len(flat):
+                item_type, item_value = flat[state.project_index]
+                if item_type == "project":
+                    # Transition to PROJECT_MENU
+                    state.mode = SidebarMode.PROJECT_MENU
+                    state.menu_index = 0
+                elif item_type == "session":
+                    # Switch right panel to this tmux window (D-11)
+                    if tmux_session is not None:
+                        wname = str(item_value)
+                        try:
+                            wins = tmux_session.windows.filter(window_name=wname)
+                            for win in wins:
+                                win.select()
+                                break
+                        except Exception:
+                            pass
+
+    elif state.mode == SidebarMode.PROJECT_MENU:
+        if key in ("j", readchar.key.DOWN):
+            state.menu_index = min(state.menu_index + 1, 1)
+
+        elif key in ("k", readchar.key.UP):
+            state.menu_index = max(state.menu_index - 1, 0)
+
+        elif key == readchar.key.ESC:
+            state.mode = SidebarMode.PROJECT_LIST
+
+        elif key in ("\r", "\n"):
+            if state.project_index < len(profile.projects):
+                proj = profile.projects[state.project_index]
+                abs_path = Path(profile.root) / proj.path
+
+                if state.menu_index == 0:
+                    # New session
+                    _launch_new_session(state, proj, abs_path, tmux_session, profile)
+                    state.mode = SidebarMode.PROJECT_LIST
+
+                elif state.menu_index == 1:
+                    # Resume session — load sessions only on explicit selection (T-03-06)
+                    if proj.name not in state.sessions:
+                        state.sessions[proj.name] = list_sessions(str(abs_path))
+                    state.mode = SidebarMode.RESUME_LIST
+                    state.resume_index = 0
+
+    elif state.mode == SidebarMode.RESUME_LIST:
+        sessions: list[SessionInfo] = []
+        if state.project_index < len(profile.projects):
+            proj = profile.projects[state.project_index]
+            sessions = state.sessions.get(proj.name, [])
+
+        if key in ("j", readchar.key.DOWN):
+            max_sess = max(0, len(sessions) - 1)
+            state.resume_index = min(state.resume_index + 1, max_sess)
+
+        elif key in ("k", readchar.key.UP):
+            state.resume_index = max(state.resume_index - 1, 0)
+
+        elif key == readchar.key.ESC:
+            state.mode = SidebarMode.PROJECT_MENU
+
+        elif key in ("\r", "\n"):
+            if state.project_index < len(profile.projects) and sessions:
+                if state.resume_index < len(sessions):
+                    proj = profile.projects[state.project_index]
+                    abs_path = Path(profile.root) / proj.path
+                    info = sessions[state.resume_index]
+                    _launch_resume_session(state, proj, abs_path, info, tmux_session, profile)
+                    state.mode = SidebarMode.PROJECT_LIST
+
+    return state
+
+
+def _get_agent_command(profile: Profile) -> str:
+    """Get the first agent's command from config, falling back to 'claude'."""
+    try:
+        config = load_config()
+        if config.agents:
+            return config.agents[0].command
+    except Exception:
+        pass
+    return "claude"
+
+
+def _launch_new_session(
+    state: SidebarState,
+    proj: object,
+    abs_path: Path,
+    tmux_session: object | None,
+    profile: Profile,
+) -> None:
+    """Launch a new agent session in a tmux window."""
+    if tmux_session is None:
+        return
+    agent_cmd = _get_agent_command(profile)
+    expanded = build_agent_command(agent_cmd, str(abs_path))
+    window_name = f"__hq_new__{proj.name}"  # type: ignore[attr-defined]
+    try:
+        win = tmux_session.new_window(  # type: ignore[attr-defined]
+            window_name=window_name,
+            start_directory=str(abs_path),
+            attach=False,
+        )
+        win.active_pane.send_keys(expanded, enter=True)
+        state.active_windows[window_name] = proj.name  # type: ignore[attr-defined]
+    except Exception:
+        pass
+
+
+def _launch_resume_session(
+    state: SidebarState,
+    proj: object,
+    abs_path: Path,
+    info: SessionInfo,
+    tmux_session: object | None,
+    profile: Profile,
+) -> None:
+    """Launch a resume session in a tmux window."""
+    if tmux_session is None:
+        return
+    agent_cmd = _get_agent_command(profile)
+    # Build resume command: append --resume {session_id} to the base command
+    resume_template = f"{agent_cmd} --resume {{session_id}}"
+    resume_cmd = build_agent_command(resume_template, str(abs_path), session_id=info.session_id)
+    window_name = f"{proj.name}:{info.session_id[:8]}"  # type: ignore[attr-defined]
+    try:
+        win = tmux_session.new_window(  # type: ignore[attr-defined]
+            window_name=window_name,
+            start_directory=str(abs_path),
+            attach=False,
+        )
+        win.active_pane.send_keys(resume_cmd, enter=True)
+        state.active_windows[window_name] = proj.name  # type: ignore[attr-defined]
+    except Exception:
+        pass
+
+
+# ---------------------------------------------------------------------------
+# Active windows state rebuild (for reattach D-14)
+# ---------------------------------------------------------------------------
+
+
+def _rebuild_active_windows(
+    state: SidebarState,
+    profile: Profile,
+    tmux_session: object,
+) -> None:
+    """Populate state.active_windows from existing tmux windows (D-14 reattach).
+
+    Windows named __hq_welcome__ are excluded (Pitfall 5 sentinel).
+    Windows named __hq_new__{project_name} or {project_name}:{*} are
+    mapped to their project.
+    """
+    project_names = {proj.name for proj in profile.projects}
+    try:
+        for win in tmux_session.windows:  # type: ignore[attr-defined]
+            wname: str = win.window_name or ""
+            # Skip the welcome sentinel (Pitfall 5)
+            if wname == "__hq_welcome__":
+                continue
+            if not wname:
+                continue
+            # Match __hq_new__{project_name}
+            if wname.startswith("__hq_new__"):
+                pname = wname[len("__hq_new__"):]
+                if pname in project_names:
+                    state.active_windows[wname] = pname
+                continue
+            # Match {project_name}:{anything}
+            if ":" in wname:
+                pname = wname.split(":", 1)[0]
+                if pname in project_names:
+                    state.active_windows[wname] = pname
+    except Exception:
+        pass
+
+
+# ---------------------------------------------------------------------------
+# Main run loop
+# ---------------------------------------------------------------------------
+
+
 def run_sidebar(profile: Profile) -> None:
     """Run the sidebar TUI keyboard navigation loop for the given profile.
 
     Blocks until the user presses 'q' to quit. Uses alternate screen buffer
     via Live(screen=True) so the terminal is cleanly restored on exit.
+    Agents survive sidebar exit (D-13): 'q' detaches from tmux but does NOT
+    kill the tmux session or any running agent processes.
     """
-    selected = 0
+    state = SidebarState()
+
+    # Connect to libtmux lazily (Pitfall 1: retry if tmux session not yet ready)
+    tmux_session = None
+    try:
+        import libtmux  # noqa: PLC0415
+
+        server = libtmux.Server()
+        session_name = f"hq-{profile.name}"
+        for _ in range(5):
+            try:
+                sessions = list(server.sessions.filter(session_name=session_name))
+                if sessions:
+                    tmux_session = sessions[0]
+                    break
+            except Exception:
+                pass
+            time.sleep(0.2)
+    except Exception:
+        pass
+
+    # Rebuild active windows from existing tmux windows (D-14 reattach)
+    if tmux_session is not None:
+        _rebuild_active_windows(state, profile, tmux_session)
 
     with Live(
-        render_sidebar(profile, selected),
+        render_sidebar(profile, state),
         screen=True,
         refresh_per_second=10,
     ) as live:
@@ -83,19 +488,9 @@ def run_sidebar(profile: Profile) -> None:
             key = readchar.readkey()
 
             if key == "q":
+                # D-13: exit the Live context; tmux session and agents keep running
                 break
 
-            if key in ("j", readchar.key.DOWN):
-                # Clamp at last item — no wrap (per UI-SPEC)
-                max_index = max(0, len(profile.projects) - 1)
-                selected = min(selected + 1, max_index)
+            handle_key(key, state, profile, tmux_session)
 
-            elif key in ("k", readchar.key.UP):
-                # Clamp at first item — no wrap (per UI-SPEC)
-                selected = max(selected - 1, 0)
-
-            elif key == "\r":
-                # Enter key — Phase 2 no-op (no sessions yet per UI-SPEC)
-                pass
-
-            live.update(render_sidebar(profile, selected))
+            live.update(render_sidebar(profile, state))
