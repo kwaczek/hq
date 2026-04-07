@@ -9,7 +9,8 @@ from hq import __version__
 from hq.profile_cli import profile_app
 from hq.project_cli import project_app
 
-app = typer.Typer(no_args_is_help=True)
+# no_args_is_help removed — bare `hq` shows profile picker (D-07, Pitfall 7)
+app = typer.Typer()
 app.add_typer(profile_app, name="profile")
 app.add_typer(project_app, name="project")
 
@@ -22,8 +23,9 @@ def _version_callback(value: bool) -> None:
         raise typer.Exit()
 
 
-@app.callback()
+@app.callback(invoke_without_command=True, context_settings={"allow_extra_args": True, "ignore_unknown_options": True})
 def main(
+    ctx: typer.Context,
     version: Annotated[
         Optional[bool],
         typer.Option(
@@ -35,7 +37,23 @@ def main(
         ),
     ] = None,
 ) -> None:
-    """HQ - Agent Session Headquarters"""
+    """HQ - Agent Session Headquarters
+
+    Run without arguments to pick a profile interactively.
+    Run with a profile name to launch directly: hq PERSONAL
+    """
+    if ctx.invoked_subcommand is not None:
+        return  # delegate to profile/project/doctor subcommands
+    # ctx.args contains any extra positional args (the profile name, if given)
+    profile_name: Optional[str] = ctx.args[0] if ctx.args else None
+    if profile_name is None:
+        from hq.launcher import launch_picker
+
+        launch_picker()
+    else:
+        from hq.launcher import launch_profile
+
+        launch_profile(profile_name)
 
 
 @app.command()

@@ -1,0 +1,196 @@
+"""iTerm2 split-pane launcher and profile picker for HQ."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+# Module-level imports for functions that need to be patchable in tests.
+# iterm2 and libtmux are kept as local imports inside async functions because
+# they are heavy macOS-only dependencies not needed during module import.
+from hq.config import find_profile, load_config
+from hq.sidebar import rich_color
+from hq.state import clear_pid, is_instance_running, run_doctor_gate, write_pid
+from rich.console import Console
+from rich.prompt import Prompt
+
+if TYPE_CHECKING:
+    import iterm2
+
+    from hq.models import Profile
+
+
+async def _create_hq_window(
+    connection: "iterm2.Connection", profile: "Profile"
+) -> None:
+    """Create split-pane iTerm2 window with sidebar (left) and tmux panel (right)."""
+    import iterm2
+    import libtmux
+
+    app = await iterm2.async_get_app(connection)
+
+    # Create new dedicated window — D-16: doesn't interfere with existing windows
+    window = await iterm2.Window.async_create(connection)
+    tab = window.current_tab
+    right_session = tab.current_session
+
+    # Set window variable for single-instance detection (D-09)
+    await window.async_set_variable("user.hq_profile", profile.name)
+
+    # Split: new pane on LEFT (before=True) — Pitfall 1: async_split_pane returns the NEW left session
+    left_session = await right_session.async_split_pane(vertical=True, before=True)
+
+    # Approximate 30/70 split (D-17) — Pitfall 5: refresh session ref after split
+    right_session_refreshed = app.get_session_by_id(right_session.session_id)
+    if right_session_refreshed is not None:
+        grid = right_session_refreshed.grid_size
+        sidebar_cols = max(30, int(grid.width * 0.30))
+        left_session.preferred_size = iterm2.util.Size(sidebar_cols, grid.height)
+        await tab.async_update_layout()
+
+    # Start sidebar in left pane via hq _sidebar command
+    await left_session.async_send_text(f"hq _sidebar {profile.name}\n")
+
+    # Set up tmux session in right pane (D-18 welcome message)
+    tmux_session_name = f"hq-{profile.name}"
+    try:
+        server = libtmux.Server()
+        # Kill existing orphaned session with same name before creating new one
+        existing = server.sessions.filter(session_name=tmux_session_name)
+        for s in existing:
+            s.kill()
+    except Exception:
+        pass  # tmux server may not be running yet — that's OK
+
+    # Attach tmux session in the right pane
+    await right_session.async_send_text(
+        f"tmux new-session -s {tmux_session_name} -d && tmux attach -t {tmux_session_name}\n"
+    )
+
+    # Send welcome message to tmux pane (D-18)
+    import time
+
+    time.sleep(0.5)  # brief pause for tmux to initialize
+    try:
+        server = libtmux.Server()
+        session = server.sessions.get(session_name=tmux_session_name)
+        if session:
+            pane = session.active_window.active_pane
+            project_count = len(profile.projects)
+            pane.send_keys(f"echo 'HQ - {profile.name}'", enter=True)
+            pane.send_keys(f"echo '{project_count} projects registered'", enter=True)
+            pane.send_keys("echo ''", enter=True)
+            pane.send_keys("echo 'Select a project to get started'", enter=True)
+            pane.send_keys("clear", enter=True)
+    except Exception:
+        pass  # Welcome message is nice-to-have, not critical
+
+
+async def _focus_existing_window(
+    connection: "iterm2.Connection", profile_name: str
+) -> bool:
+    """If an hq window for this profile exists, focus it and return True."""
+    import iterm2
+
+    app = await iterm2.async_get_app(connection)
+    for window in app.terminal_windows:
+        try:
+            val = await window.async_get_variable("user.hq_profile")
+            if val == profile_name:
+                await app.async_activate()
+                await window.async_activate()
+                return True
+        except Exception:
+            continue
+    return False
+
+
+def launch_profile(profile_name: str) -> None:
+    """Launch the split-pane HQ window for a profile.
+
+    Runs doctor gate on first launch. Detects existing instance and focuses it
+    instead of creating a duplicate (D-09, D-10).
+    """
+    import iterm2
+
+    # Doctor gate (D-10): block if checks fail on first launch
+    if not run_doctor_gate():
+        Console().print(
+            "[bold red]hq doctor[/bold red] checks failed — fix the issues above before launching.\n"
+            "Run [bold]hq doctor[/bold] to see current status."
+        )
+        raise SystemExit(1)
+
+    config = load_config()
+    profile = find_profile(config, profile_name)
+    if profile is None:
+        Console().print(f"[red]Error:[/] Profile {profile_name.upper()} not found.")
+        raise SystemExit(1)
+
+    # Single-instance check (D-09)
+    if is_instance_running(profile.name):
+        # Try to focus existing window via iTerm2 API
+        async def _try_focus(connection: iterm2.Connection) -> None:
+            focused = await _focus_existing_window(connection, profile.name)
+            if not focused:
+                # PID exists but matching window not found — stale PID, proceed with launch
+                clear_pid(profile.name)
+                await _create_hq_window(connection, profile)
+                write_pid(profile.name)
+            # If focused, exit — existing window is now active
+
+        iterm2.run_until_complete(_try_focus, True)
+    else:
+        # Normal launch path
+        async def _launch(connection: iterm2.Connection) -> None:
+            write_pid(profile.name)
+            await _create_hq_window(connection, profile)
+
+        iterm2.run_until_complete(_launch, True)
+
+
+def launch_picker() -> None:
+    """Show interactive profile picker and launch selected profile (D-07).
+
+    Bare `hq` (no argument) calls this to let the user choose a profile.
+    """
+    console = Console()
+    config = load_config()
+
+    if not config.profiles:
+        console.print(
+            "No profiles configured. Run: hq profile add <NAME> --root <path> --color <color>"
+        )
+        raise SystemExit(0)
+
+    # Display profiles per UI-SPEC profile picker layout
+    console.print("\nAvailable profiles:\n")
+    for i, prof in enumerate(config.profiles):
+        rc = rich_color(prof.color)
+        num = i + 1
+        proj_count = len(prof.projects)
+        console.print(
+            f"  {num}. [{rc}]●[/{rc}] {prof.name}   {prof.root}   {proj_count} projects"
+        )
+
+    console.print()
+    # Simple numbered or name selection (per RESEARCH Open Question 1)
+    choice = Prompt.ask("Select profile (number or name)")
+
+    # Try as number first
+    try:
+        idx = int(choice) - 1
+        if 0 <= idx < len(config.profiles):
+            launch_profile(config.profiles[idx].name)
+            return
+    except ValueError:
+        pass
+
+    # Try as name (case-insensitive)
+    name = choice.upper()
+    for prof in config.profiles:
+        if prof.name == name:
+            launch_profile(prof.name)
+            return
+
+    console.print(f"[red]Error:[/] Profile '{choice}' not found.")
+    raise SystemExit(1)
