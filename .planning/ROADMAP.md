@@ -2,7 +2,7 @@
 
 ## Overview
 
-Four phases deliver the complete product. Phase 1 builds the scaffold and precondition checking that everything depends on. Phase 2 delivers color-coded iTerm2 windows per profile — the first visible feature. Phase 3 delivers the core product value: launching agents, resuming sessions, and running multiple concurrently without orphaned processes. Phase 4 closes the loop with hook-driven status badges and the cross-profile visibility that makes the whole system observable.
+Four phases deliver the full v1. Foundation establishes the project scaffold, config system, and `hq doctor` precondition checks — nothing else can run without this. Profiles & Sidebar builds the split-pane iTerm2 layout with the Rich TUI sidebar, profile/project management, and keyboard navigation — the persistent visual layer the whole experience is built on. Agent Sessions wires in tmux to make agents real: launch in a tmux window, resume from JSONL history, run concurrently, switch between them from the sidebar, and clean up on exit. Status & Monitoring closes the loop with hook-driven state tracking: live status badges in the sidebar, cross-profile overview, and the config inspector.
 
 ## Phases
 
@@ -13,57 +13,56 @@ Four phases deliver the complete product. Phase 1 builds the scaffold and precon
 Decimal phases appear between their surrounding integers in numeric order.
 
 - [ ] **Phase 1: Foundation** - Project scaffold, config system, and `hq doctor` precondition checks
-- [ ] **Phase 2: Profiles & Windows** - Profile CRUD and color-coded iTerm2 window management
-- [ ] **Phase 3: Agent Sessions** - Launch, resume, concurrency, and orphan-free process cleanup
-- [ ] **Phase 4: Status & Visibility** - Hook-driven tab badges, cross-profile overview, and config inspector
+- [ ] **Phase 2: Profiles & Sidebar** - Split-pane iTerm2 layout, Rich TUI sidebar, profile and project management
+- [ ] **Phase 3: Agent Sessions** - tmux-backed agent launch, session resume, concurrency, and process cleanup
+- [ ] **Phase 4: Status & Monitoring** - Hook-driven status tracking, live sidebar badges, overview, and config inspector
 
 ## Phase Details
 
 ### Phase 1: Foundation
-**Goal**: The project is installable and correctly detects whether it can run
+**Goal**: The project is installable and the environment is verifiable before any feature runs
 **Depends on**: Nothing (first phase)
 **Requirements**: SETUP-01, SETUP-02
 **Success Criteria** (what must be TRUE):
-  1. `hq doctor` prints a clear pass/fail for each precondition (iTerm2 running, Python API enabled, dependencies present)
-  2. `~/.config/hq/config.yaml` is created on first run with schema validation via Pydantic rejecting invalid configs with clear errors
-  3. Config file survives concurrent writes (atomic rename + filelock) without corruption
+  1. `hq doctor` runs and reports a clear pass/fail for each precondition: iTerm2 running, Python API enabled, tmux installed, and all Python dependencies present — with an actionable error message for each failure
+  2. `~/.config/hq/config.yaml` is created on first run and validated against the Pydantic schema; malformed or corrupted configs are rejected with a clear error before any feature code runs
+  3. `hq` is installable via `pip install` and the `hq` entry point is available in the user's PATH
 **Plans**: TBD
 
-### Phase 2: Profiles & Windows
-**Goal**: Users can manage profiles and open a color-coded iTerm2 window for any profile
+### Phase 2: Profiles & Sidebar
+**Goal**: Users can manage profiles and projects and see everything at a glance in the persistent sidebar
 **Depends on**: Phase 1
-**Requirements**: PROF-01, PROF-02, PROF-03, PROF-04, PROF-05
+**Requirements**: LAYOUT-01, LAYOUT-02, LAYOUT-03, LAYOUT-04, PROF-01, PROF-02, PROF-03, PROF-04
 **Success Criteria** (what must be TRUE):
-  1. User can create a named profile with a root folder and choose a color from the preset palette
-  2. User can edit and remove existing profiles
-  3. `hq open` shows an interactive profile picker listing all profiles with color indicators
-  4. User can register and unregister projects within a profile
-  5. Opening a profile creates a dedicated iTerm2 window with that profile's color tint applied
+  1. `hq` opens an iTerm2 window split into two panes: Rich TUI sidebar on the left and a tmux agent panel on the right (initially showing a placeholder)
+  2. The sidebar tree shows all profiles with their color indicators and their registered projects — fully navigable before any agent sessions exist
+  3. User can navigate the sidebar with j/k to move, Enter to select, and q to quit cleanly without leaving orphan processes
+  4. User can create, edit, and remove profiles (name, root folder, color from preset palette) and register/unregister projects within a profile — all changes persist immediately in config
+  5. Selecting a session entry in the sidebar switches the right panel to that agent's tmux window instantly
 **Plans**: TBD
 **UI hint**: yes
 
 ### Phase 3: Agent Sessions
-**Goal**: Users can launch agents in any registered project, resume prior sessions, run multiple concurrently, and exit without orphan processes
+**Goal**: Users can launch, resume, and run multiple agents concurrently with clean process lifecycle management
 **Depends on**: Phase 2
 **Requirements**: SESS-01, SESS-02, SESS-03, SESS-04, SESS-05, SESS-06
 **Success Criteria** (what must be TRUE):
-  1. User can launch Claude Code, Codex, or another CLI agent in any registered project — the agent opens in a new iTerm2 tab within the profile window
-  2. Session launch prompts "new session" or "resume" — resume lists recent sessions with timestamps and correctly follows JSONL compaction chains
-  3. Multiple agents can run concurrently across projects and within the same project, each in its own tab
-  4. Exiting `hq` terminates all agent processes via psutil with no orphans left running
+  1. User can launch Claude Code, Codex, or another CLI agent in any registered project — the agent opens in its own tmux window visible in the right panel
+  2. Session launch offers "new session" or "resume" — the resume list shows recent sessions with timestamps, and resuming correctly follows JSONL compaction chains to the right conversation head
+  3. Multiple agents run concurrently across different projects and within the same project — each in its own tmux window, all listed in the sidebar
+  4. When `hq` exits, all tmux sessions and agent processes are terminated with no orphan processes remaining
 **Plans**: TBD
 
-### Phase 4: Status & Visibility
-**Goal**: Users can see what every agent is doing at a glance and inspect any project's config
+### Phase 4: Status & Monitoring
+**Goal**: Users can see live agent state in the sidebar and inspect any project's configuration
 **Depends on**: Phase 3
 **Requirements**: STAT-01, STAT-02, STAT-03, STAT-04
 **Success Criteria** (what must be TRUE):
-  1. Claude Code hook events (working, waiting for approval, idle, errored) update agent state in real time
-  2. iTerm2 tab titles display status badges reflecting the current agent state
-  3. `hq status` shows a cross-profile table of all running agents with their current states
-  4. `hq inspect <project>` displays the project's CLAUDE.md rules, loaded skills, hooks, and MCP servers
+  1. Agent state (working, waiting for approval, idle, errored) is tracked via Claude Code hooks and updates in the sidebar without manual refresh
+  2. The sidebar tree shows a status indicator next to each active session reflecting its current agent state
+  3. All profiles and all sessions across profiles are visible simultaneously in the sidebar tree — one screen gives complete situational awareness
+  4. `hq inspect <project>` displays the project's CLAUDE.md rules, loaded skills, configured hooks, and MCP servers
 **Plans**: TBD
-**UI hint**: yes
 
 ## Progress
 
@@ -73,6 +72,6 @@ Phases execute in numeric order: 1 → 2 → 3 → 4
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Foundation | 0/? | Not started | - |
-| 2. Profiles & Windows | 0/? | Not started | - |
+| 2. Profiles & Sidebar | 0/? | Not started | - |
 | 3. Agent Sessions | 0/? | Not started | - |
-| 4. Status & Visibility | 0/? | Not started | - |
+| 4. Status & Monitoring | 0/? | Not started | - |

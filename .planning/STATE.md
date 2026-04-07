@@ -2,7 +2,7 @@
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-04-06)
+See: .planning/PROJECT.md (updated 2026-04-07)
 
 **Core value:** One command gets you from terminal to working with an agent in any project — and you never lose track of what's running where.
 **Current focus:** Phase 1 — Foundation
@@ -12,7 +12,7 @@ See: .planning/PROJECT.md (updated 2026-04-06)
 Phase: 1 of 4 (Foundation)
 Plan: 0 of ? in current phase
 Status: Ready to plan
-Last activity: 2026-04-06 — Roadmap created, all 17 v1 requirements mapped to 4 phases
+Last activity: 2026-04-07 — Roadmap created (revised for sidebar+tmux architecture), all 20 v1 requirements mapped to 4 phases
 
 Progress: [░░░░░░░░░░] 0%
 
@@ -42,7 +42,8 @@ Progress: [░░░░░░░░░░] 0%
 Decisions are logged in PROJECT.md Key Decisions table.
 Recent decisions affecting current work:
 
-- None yet — all decisions are pending validation per PROJECT.md
+- Architecture revised 2026-04-07: switched from iTerm2 tabs/windows to split-pane sidebar+tmux model
+- tmux added as core dependency (libtmux for programmatic control from sidebar)
 
 ### Pending Todos
 
@@ -55,6 +56,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-04-06
-Stopped at: Roadmap and state initialized — no plans written yet
+Last session: 2026-04-07
+Stopped at: Roadmap and state initialized for sidebar+tmux architecture — no plans written yet
 Resume file: None

@@ -3,13 +3,14 @@
 
 **HQ — Agent Session Headquarters**
 
-A Python CLI tool that turns iTerm2 into a unified command center for managing AI coding agent sessions across workspace profiles. You type `hq open personal` and a color-coded iTerm2 window opens with your projects — pick one, launch Claude or Codex, and you're working. Manages multiple concurrent agents, session resumption, and gives you a visual overview of all active work.
+A Python CLI tool that turns iTerm2 into a unified command center for managing AI coding agent sessions. One iTerm2 window splits into two: a persistent Rich TUI sidebar on the left showing all profiles, projects, and live agent status — and a tmux-managed panel on the right where real agent sessions run. Select a session in the sidebar, the right panel switches instantly. You see everything at a glance without leaving your terminal.
 
 **Core Value:** One command gets you from terminal to working with an agent in any project — and you never lose track of what's running where.
 
 ### Constraints
 
-- **Stack**: Python — iTerm2 Python API is Python-native, no fighting the platform
+- **Stack**: Python — iTerm2 Python API and libtmux are Python-native
+- **Terminal multiplexer**: tmux — manages agent sessions, enables switching without killing processes
 - **Config format**: YAML (~/.config/hq/config.yaml) — human-readable, easy to hand-edit
 - **Distribution**: pip install or brew — standard Python packaging
 - **Platform**: macOS only (iTerm2 dependency)
