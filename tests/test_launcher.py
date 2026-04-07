@@ -245,3 +245,106 @@ def test_launch_profile_fresh_launch_when_no_tmux_session() -> None:
         launcher_mod.launch_profile("TESTPROF")
 
     mock_run.assert_called_once()
+
+
+# ---------------------------------------------------------------------------
+# stop_profile (D-15, Pattern 5)
+# ---------------------------------------------------------------------------
+
+
+def _make_mock_pane(pid: str) -> MagicMock:
+    pane = MagicMock()
+    pane.pane_pid = pid
+    return pane
+
+
+def _make_mock_session(pane_pids: list[str]) -> MagicMock:
+    pane = _make_mock_pane(pane_pids[0]) if pane_pids else MagicMock()
+    window = MagicMock()
+    window.panes = [_make_mock_pane(pid) for pid in pane_pids]
+    session = MagicMock()
+    session.windows = [window]
+    return session
+
+
+def test_stop_profile_kills_child_processes_and_session() -> None:
+    """stop_profile walks process tree and calls session.kill()."""
+    import psutil
+
+    mock_profile = MagicMock()
+    mock_profile.name = "TESTPROF"
+    mock_config = MagicMock()
+
+    mock_child = MagicMock()
+    mock_proc = MagicMock()
+    mock_proc.children.return_value = [mock_child]
+
+    mock_session = _make_mock_session(["1234"])
+
+    mock_server = MagicMock()
+    mock_server.sessions.filter.return_value = [mock_session]
+
+    with patch("hq.launcher.load_config", return_value=mock_config), \
+         patch("hq.launcher.find_profile", return_value=mock_profile), \
+         patch("libtmux.Server", return_value=mock_server), \
+         patch("psutil.Process", return_value=mock_proc), \
+         patch("hq.launcher.clear_pid") as mock_clear:
+        launcher_mod.stop_profile("TESTPROF")
+
+    mock_proc.children.assert_called_once_with(recursive=True)
+    mock_child.terminate.assert_called_once()
+    mock_proc.terminate.assert_called_once()
+    mock_session.kill.assert_called_once()
+    mock_clear.assert_called_once_with("TESTPROF")
+
+
+def test_stop_profile_raises_value_error_when_profile_not_found() -> None:
+    """stop_profile raises ValueError when profile is not in config."""
+    mock_config = MagicMock()
+
+    with patch("hq.launcher.load_config", return_value=mock_config), \
+         patch("hq.launcher.find_profile", return_value=None):
+        with pytest.raises(ValueError, match="not found"):
+            launcher_mod.stop_profile("NONEXISTENT")
+
+
+def test_stop_profile_raises_value_error_when_no_tmux_session() -> None:
+    """stop_profile raises ValueError when no tmux session found for profile."""
+    mock_profile = MagicMock()
+    mock_profile.name = "TESTPROF"
+    mock_config = MagicMock()
+
+    mock_server = MagicMock()
+    mock_server.sessions.filter.return_value = []
+
+    with patch("hq.launcher.load_config", return_value=mock_config), \
+         patch("hq.launcher.find_profile", return_value=mock_profile), \
+         patch("libtmux.Server", return_value=mock_server):
+        with pytest.raises(ValueError, match="No running session"):
+            launcher_mod.stop_profile("TESTPROF")
+
+
+def test_stop_profile_handles_no_such_process_gracefully() -> None:
+    """stop_profile skips processes that have already exited."""
+    import psutil
+
+    mock_profile = MagicMock()
+    mock_profile.name = "TESTPROF"
+    mock_config = MagicMock()
+
+    mock_proc = MagicMock()
+    mock_proc.children.side_effect = psutil.NoSuchProcess(pid=1234)
+
+    mock_session = _make_mock_session(["1234"])
+    mock_server = MagicMock()
+    mock_server.sessions.filter.return_value = [mock_session]
+
+    with patch("hq.launcher.load_config", return_value=mock_config), \
+         patch("hq.launcher.find_profile", return_value=mock_profile), \
+         patch("libtmux.Server", return_value=mock_server), \
+         patch("psutil.Process", return_value=mock_proc), \
+         patch("hq.launcher.clear_pid"):
+        # Should not raise
+        launcher_mod.stop_profile("TESTPROF")
+
+    mock_session.kill.assert_called_once()
