@@ -1,0 +1,36 @@
+"""HQ CLI entry point."""
+
+from typing import Annotated, Optional
+
+import typer
+
+from hq import __version__
+
+app = typer.Typer(no_args_is_help=True)
+
+
+def _version_callback(value: bool) -> None:
+    if value:
+        typer.echo(f"hq {__version__}")
+        raise typer.Exit()
+
+
+@app.callback()
+def main(
+    version: Annotated[
+        Optional[bool],
+        typer.Option(
+            "--version",
+            "-V",
+            callback=_version_callback,
+            is_eager=True,
+            help="Show version and exit.",
+        ),
+    ] = None,
+) -> None:
+    """HQ - Agent Session Headquarters"""
+
+
+def entry_point() -> None:
+    """Entry point registered in pyproject.toml [project.scripts]."""
+    app()

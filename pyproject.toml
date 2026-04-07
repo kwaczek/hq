@@ -1,0 +1,37 @@
+[project]
+name = "hq"
+version = "0.1.0"
+description = "Agent Session Headquarters — manage AI coding agent sessions from iTerm2"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "typer>=0.24.1",
+    "rich>=14.3.3",
+    "ruamel-yaml>=0.19.1",
+    "pydantic>=2.8",
+    "psutil>=7.2.2",
+    "iterm2>=2.14",
+    "xdg-base-dirs>=6.0.1",
+]
+
+[project.scripts]
+hq = "hq.cli:entry_point"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.8",
+]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
