@@ -1,0 +1,324 @@
+"""Tests for the status polling engine: AgentStatus, BADGE, StatusPoller, cross-profile scanning."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from hq.status import (
+    BADGE,
+    EVENTS_DIR,
+    AgentStatus,
+    StatusPoller,
+    _EVENT_TO_STATUS,
+    _find_claude_child,
+    get_other_profile_summaries,
+)
+
+
+# ---------------------------------------------------------------------------
+# AgentStatus enum
+# ---------------------------------------------------------------------------
+
+
+def test_agent_status_has_four_members() -> None:
+    """AgentStatus enum has exactly 4 members: WORKING, IDLE, OFFLINE, ERRORED."""
+    members = {s.name for s in AgentStatus}
+    assert members == {"WORKING", "IDLE", "OFFLINE", "ERRORED"}
+    assert len(list(AgentStatus)) == 4
+
+
+def test_agent_status_values() -> None:
+    """AgentStatus members have correct string values."""
+    assert AgentStatus.WORKING.value == "working"
+    assert AgentStatus.IDLE.value == "idle"
+    assert AgentStatus.OFFLINE.value == "offline"
+    assert AgentStatus.ERRORED.value == "errored"
+
+
+# ---------------------------------------------------------------------------
+# BADGE dict
+# ---------------------------------------------------------------------------
+
+
+def test_badge_has_entries_for_all_statuses() -> None:
+    """BADGE dict has entries for all 4 AgentStatus values."""
+    assert set(BADGE.keys()) == set(AgentStatus)
+
+
+def test_badge_working_markup() -> None:
+    assert BADGE[AgentStatus.WORKING] == "[green]●[/green]"
+
+
+def test_badge_idle_markup() -> None:
+    assert BADGE[AgentStatus.IDLE] == "[yellow]○[/yellow]"
+
+
+def test_badge_errored_markup() -> None:
+    assert BADGE[AgentStatus.ERRORED] == "[red]✘[/red]"
+
+
+def test_badge_offline_markup() -> None:
+    assert BADGE[AgentStatus.OFFLINE] == "[dim]◌[/dim]"
+
+
+# ---------------------------------------------------------------------------
+# _EVENT_TO_STATUS dict
+# ---------------------------------------------------------------------------
+
+
+def test_event_to_status_user_prompt_submit() -> None:
+    assert _EVENT_TO_STATUS["UserPromptSubmit"] == AgentStatus.WORKING
+
+
+def test_event_to_status_stop() -> None:
+    assert _EVENT_TO_STATUS["Stop"] == AgentStatus.IDLE
+
+
+def test_event_to_status_session_end() -> None:
+    assert _EVENT_TO_STATUS["SessionEnd"] == AgentStatus.OFFLINE
+
+
+def test_event_to_status_unknown_event_defaults_to_working() -> None:
+    """Unknown events (e.g. SubagentStart) fall through to WORKING."""
+    assert _EVENT_TO_STATUS.get("SubagentStart", AgentStatus.WORKING) == AgentStatus.WORKING
+    assert _EVENT_TO_STATUS.get("PermissionRequest", AgentStatus.WORKING) == AgentStatus.WORKING
+    assert _EVENT_TO_STATUS.get("PostToolUseFailure", AgentStatus.WORKING) == AgentStatus.WORKING
+
+
+def test_event_to_status_has_exactly_three_keys() -> None:
+    """_EVENT_TO_STATUS only maps the 3 known events."""
+    assert set(_EVENT_TO_STATUS.keys()) == {"UserPromptSubmit", "Stop", "SessionEnd"}
+
+
+# ---------------------------------------------------------------------------
+# EVENTS_DIR constant
+# ---------------------------------------------------------------------------
+
+
+def test_events_dir_constant() -> None:
+    """EVENTS_DIR points to ~/.claude-control/events/."""
+    assert EVENTS_DIR == Path.home() / ".claude-control" / "events"
+
+
+# ---------------------------------------------------------------------------
+# StatusPoller.cleanup_stale()
+# ---------------------------------------------------------------------------
+
+
+def test_cleanup_stale_removes_dead_pid_file(tmp_path: Path) -> None:
+    """cleanup_stale() removes event files where PID no longer exists."""
+    dead_pid = 99999
+    event_file = tmp_path / f"{dead_pid}.json"
+    event_file.write_text(json.dumps({"event": "Stop"}))
+
+    poller = StatusPoller(events_dir=tmp_path)
+    with patch("psutil.pid_exists", return_value=False):
+        poller.cleanup_stale()
+
+    assert not event_file.exists(), "File for dead PID should be removed"
+
+
+def test_cleanup_stale_keeps_alive_pid_file(tmp_path: Path) -> None:
+    """cleanup_stale() keeps event files where PID is alive."""
+    alive_pid = 12345
+    event_file = tmp_path / f"{alive_pid}.json"
+    event_file.write_text(json.dumps({"event": "Stop"}))
+
+    poller = StatusPoller(events_dir=tmp_path)
+    with patch("psutil.pid_exists", return_value=True):
+        poller.cleanup_stale()
+
+    assert event_file.exists(), "File for alive PID should be kept"
+
+
+def test_cleanup_stale_skips_non_integer_filenames(tmp_path: Path) -> None:
+    """cleanup_stale() skips files with non-integer stems (e.g., 'notes.json')."""
+    notes_file = tmp_path / "notes.json"
+    notes_file.write_text("{}")
+
+    poller = StatusPoller(events_dir=tmp_path)
+    # psutil.pid_exists should never be called for non-integer filenames
+    with patch("psutil.pid_exists") as mock_pid:
+        poller.cleanup_stale()
+        mock_pid.assert_not_called()
+
+    assert notes_file.exists(), "Non-integer filename should not be deleted"
+
+
+def test_cleanup_stale_handles_missing_events_dir() -> None:
+    """cleanup_stale() should not crash if events dir doesn't exist."""
+    poller = StatusPoller(events_dir=Path("/nonexistent/path/that/does/not/exist"))
+    poller.cleanup_stale()  # Should not raise
+
+
+# ---------------------------------------------------------------------------
+# StatusPoller._read_status()
+# ---------------------------------------------------------------------------
+
+
+def test_read_status_returns_working_when_no_event_file_but_pid_alive(tmp_path: Path) -> None:
+    """_read_status() returns WORKING when event file missing but PID is alive."""
+    alive_pid = 12345
+    poller = StatusPoller(events_dir=tmp_path)
+    with patch("psutil.pid_exists", return_value=True):
+        result = poller._read_status(alive_pid)
+    assert result == AgentStatus.WORKING
+
+
+def test_read_status_returns_errored_when_pid_dead_and_last_event_is_stop(tmp_path: Path) -> None:
+    """_read_status() returns ERRORED when PID dead and last event is Stop."""
+    dead_pid = 99999
+    event_file = tmp_path / f"{dead_pid}.json"
+    event_file.write_text(json.dumps({"event": "Stop"}))
+
+    poller = StatusPoller(events_dir=tmp_path)
+    with patch("psutil.pid_exists", return_value=False):
+        result = poller._read_status(dead_pid)
+    assert result == AgentStatus.ERRORED
+
+
+def test_read_status_returns_offline_when_pid_dead_and_last_event_is_session_end(tmp_path: Path) -> None:
+    """_read_status() returns OFFLINE when PID dead and last event is SessionEnd."""
+    dead_pid = 99999
+    event_file = tmp_path / f"{dead_pid}.json"
+    event_file.write_text(json.dumps({"event": "SessionEnd"}))
+
+    poller = StatusPoller(events_dir=tmp_path)
+    with patch("psutil.pid_exists", return_value=False):
+        result = poller._read_status(dead_pid)
+    assert result == AgentStatus.OFFLINE
+
+
+def test_read_status_returns_working_for_user_prompt_submit_event(tmp_path: Path) -> None:
+    """_read_status() returns WORKING for known event 'UserPromptSubmit'."""
+    pid = 12345
+    event_file = tmp_path / f"{pid}.json"
+    event_file.write_text(json.dumps({"event": "UserPromptSubmit"}))
+
+    poller = StatusPoller(events_dir=tmp_path)
+    with patch("psutil.pid_exists", return_value=True):
+        result = poller._read_status(pid)
+    assert result == AgentStatus.WORKING
+
+
+def test_read_status_returns_idle_for_stop_event_alive_pid(tmp_path: Path) -> None:
+    """_read_status() returns IDLE for known event 'Stop' when PID is alive."""
+    pid = 12345
+    event_file = tmp_path / f"{pid}.json"
+    event_file.write_text(json.dumps({"event": "Stop"}))
+
+    poller = StatusPoller(events_dir=tmp_path)
+    with patch("psutil.pid_exists", return_value=True):
+        result = poller._read_status(pid)
+    assert result == AgentStatus.IDLE
+
+
+def test_read_status_handles_malformed_json(tmp_path: Path) -> None:
+    """_read_status() returns WORKING on malformed event file (T-04-01: Tampering)."""
+    pid = 12345
+    event_file = tmp_path / f"{pid}.json"
+    event_file.write_text("not valid json {{{")
+
+    poller = StatusPoller(events_dir=tmp_path)
+    with patch("psutil.pid_exists", return_value=True):
+        result = poller._read_status(pid)
+    assert result == AgentStatus.WORKING
+
+
+# ---------------------------------------------------------------------------
+# StatusPoller.poll()
+# ---------------------------------------------------------------------------
+
+
+def test_poll_returns_offline_when_no_claude_pid_found(tmp_path: Path) -> None:
+    """poll() returns OFFLINE for windows where no Claude PID is found."""
+    poller = StatusPoller(events_dir=tmp_path)
+    active_windows = {"my-app:abc123": "my-app"}
+
+    with patch.object(poller, "_resolve_claude_pid", return_value=None):
+        result = poller.poll(active_windows, tmux_session=None)
+
+    assert result["my-app:abc123"] == AgentStatus.OFFLINE
+
+
+def test_poll_returns_status_when_claude_pid_found(tmp_path: Path) -> None:
+    """poll() returns correct status when Claude PID is found and event file exists."""
+    pid = 12345
+    event_file = tmp_path / f"{pid}.json"
+    event_file.write_text(json.dumps({"event": "UserPromptSubmit"}))
+
+    poller = StatusPoller(events_dir=tmp_path)
+    active_windows = {"my-app:abc123": "my-app"}
+
+    with patch.object(poller, "_resolve_claude_pid", return_value=pid):
+        with patch("psutil.pid_exists", return_value=True):
+            result = poller.poll(active_windows, tmux_session=None)
+
+    assert result["my-app:abc123"] == AgentStatus.WORKING
+
+
+def test_poll_returns_empty_for_empty_active_windows(tmp_path: Path) -> None:
+    """poll() returns empty dict for empty active_windows."""
+    poller = StatusPoller(events_dir=tmp_path)
+    result = poller.poll({}, tmux_session=None)
+    assert result == {}
+
+
+# ---------------------------------------------------------------------------
+# StatusPoller._pid_cache eviction
+# ---------------------------------------------------------------------------
+
+
+def test_pid_cache_evicts_dead_pids(tmp_path: Path) -> None:
+    """_pid_cache evicts entries for dead PIDs."""
+    poller = StatusPoller(events_dir=tmp_path)
+    poller._pid_cache["my-app:abc123"] = 99999  # cache a PID
+
+    # Simulate pid_exists returning False (dead PID)
+    with patch("psutil.pid_exists", return_value=False):
+        result = poller._resolve_claude_pid("my-app:abc123", tmux_session=None)
+
+    # Cache should be cleared for this window
+    assert "my-app:abc123" not in poller._pid_cache
+
+
+# ---------------------------------------------------------------------------
+# get_other_profile_summaries()
+# ---------------------------------------------------------------------------
+
+
+def test_get_other_profile_summaries_returns_empty_on_exception() -> None:
+    """get_other_profile_summaries() returns empty list on libtmux exception."""
+    with patch("libtmux.Server", side_effect=Exception("tmux not available")):
+        result = get_other_profile_summaries("PERSONAL")
+    assert result == []
+
+
+def test_get_other_profile_summaries_excludes_own_profile() -> None:
+    """get_other_profile_summaries() excludes own profile (case-insensitive)."""
+    mock_server = MagicMock()
+    mock_session = MagicMock()
+    mock_session.session_name = "hq-PERSONAL"
+    mock_server.sessions = [mock_session]
+
+    with patch("libtmux.Server", return_value=mock_server):
+        result = get_other_profile_summaries("PERSONAL")
+
+    assert result == []
+
+
+def test_get_other_profile_summaries_excludes_own_profile_case_insensitive() -> None:
+    """get_other_profile_summaries() excludes own profile case-insensitively."""
+    mock_server = MagicMock()
+    mock_session = MagicMock()
+    mock_session.session_name = "hq-personal"
+    mock_server.sessions = [mock_session]
+
+    with patch("libtmux.Server", return_value=mock_server):
+        result = get_other_profile_summaries("PERSONAL")
+
+    assert result == []
