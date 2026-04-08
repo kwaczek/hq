@@ -1024,7 +1024,11 @@ def _execute_delete(
 def _focus_right_pane() -> None:
     """Switch iTerm2 focus from the sidebar (left pane) to the tmux pane (right).
 
-    Uses AppleScript via osascript to tell iTerm2 to select the next pane.
+    Uses AppleScript via osascript to select the other session in the current
+    tab by finding the first session whose id differs from the current one.
+    This is robust regardless of session creation order or index assignment —
+    the previous index-based approach broke when the sidebar pane (created
+    second via async_split_pane) got a higher index than the right pane.
     Runs asynchronously (Popen) so it doesn't block the sidebar event loop.
     No-op if osascript is unavailable.
     """
@@ -1036,11 +1040,13 @@ def _focus_right_pane() -> None:
                 (
                     'tell application "iTerm2"\n'
                     "  tell current tab of current window\n"
-                    "    set theIndex to index of current session\n"
-                    "    set theSessions to sessions\n"
-                    "    if theIndex < (count of theSessions) then\n"
-                    "      select (item (theIndex + 1) of theSessions)\n"
-                    "    end if\n"
+                    "    set curID to id of current session\n"
+                    "    repeat with s in sessions\n"
+                    "      if id of s is not curID then\n"
+                    "        select s\n"
+                    "        exit repeat\n"
+                    "      end if\n"
+                    "    end repeat\n"
                     "  end tell\n"
                     "end tell"
                 ),
