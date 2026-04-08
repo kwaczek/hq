@@ -1062,13 +1062,33 @@ def handle_key(
                 # Navigate within sessions + add_session button
                 sessions = _get_project_sessions(profile, state.active_windows, state.project_index)
                 max_sess = len(sessions)  # add_session is at index len(sessions)
-                state.session_index = min(state.session_index + 1, max_sess)
+                if state.session_index < max_sess:
+                    state.session_index += 1
+                else:
+                    # On add_session — cross to next project's first session
+                    for pi in range(state.project_index + 1, num_projects):
+                        next_sessions = _get_project_sessions(profile, state.active_windows, pi)
+                        if next_sessions:
+                            state.project_index = pi
+                            state.session_index = 0
+                            break
+                    # else: stay on add_session (no next project with sessions)
 
         elif key in ("k", readchar.key.UP):
             if state.nav_level == 0:
                 state.project_index = max(state.project_index - 1, 0)
             elif state.nav_level == 1:
-                state.session_index = max(state.session_index - 1, 0)
+                if state.session_index > 0:
+                    state.session_index -= 1
+                else:
+                    # On first session — cross to previous project's last session
+                    for pi in range(state.project_index - 1, -1, -1):
+                        prev_sessions = _get_project_sessions(profile, state.active_windows, pi)
+                        if prev_sessions:
+                            state.project_index = pi
+                            state.session_index = len(prev_sessions) - 1
+                            break
+                    # else: stay at session_index 0 (no previous project with sessions)
 
         elif key in ("l", readchar.key.RIGHT):
             # Drill into sessions of the current project (always available — add_session is always there)

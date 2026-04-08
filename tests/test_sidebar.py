@@ -2755,6 +2755,142 @@ class TestReorderSessions:
         result = handle_key("J", state, profile)
         assert result.session_index == 1  # unchanged
 
+    # -- Cross-project session boundary navigation (Issue #1) --
+
+    def test_down_at_add_session_crosses_to_next_project(self):
+        """j on add_session jumps to first session of next project."""
+        profile = _make_profile(
+            projects=[
+                {"name": "alpha", "path": "alpha"},
+                {"name": "beta", "path": "beta"},
+            ]
+        )
+        active = {"alpha:win": "alpha", "beta:win": "beta"}
+        # alpha has 1 session, add_session is at index 1
+        state = SidebarState(
+            project_index=0,
+            nav_level=1,
+            session_index=1,  # on add_session
+            active_windows=active,
+        )
+        result = handle_key("j", state, profile)
+        assert result.project_index == 1, (
+            f"Expected project_index=1 (beta), got {result.project_index}"
+        )
+        assert result.session_index == 0, (
+            f"Expected session_index=0 (first session of beta), got {result.session_index}"
+        )
+
+    def test_up_at_first_session_crosses_to_previous_project(self):
+        """k on session_index=0 jumps to last session of previous project."""
+        profile = _make_profile(
+            projects=[
+                {"name": "alpha", "path": "alpha"},
+                {"name": "beta", "path": "beta"},
+            ]
+        )
+        active = {"alpha:s1": "alpha", "alpha:s2": "alpha", "beta:win": "beta"}
+        state = SidebarState(
+            project_index=1,
+            nav_level=1,
+            session_index=0,  # first session of beta
+            active_windows=active,
+        )
+        result = handle_key("k", state, profile)
+        assert result.project_index == 0, (
+            f"Expected project_index=0 (alpha), got {result.project_index}"
+        )
+        # alpha has 2 sessions, last is at index 1
+        alpha_sessions = [w for w, p in active.items() if p == "alpha"]
+        assert result.session_index == len(alpha_sessions) - 1, (
+            f"Expected session_index={len(alpha_sessions) - 1} (last session of alpha), got {result.session_index}"
+        )
+
+    def test_up_at_first_session_of_first_project_stays(self):
+        """k on session_index=0 of the first project stays put."""
+        profile = _make_profile(
+            projects=[
+                {"name": "alpha", "path": "alpha"},
+                {"name": "beta", "path": "beta"},
+            ]
+        )
+        active = {"alpha:win": "alpha", "beta:win": "beta"}
+        state = SidebarState(
+            project_index=0,
+            nav_level=1,
+            session_index=0,  # first session of first project
+            active_windows=active,
+        )
+        result = handle_key("k", state, profile)
+        assert result.project_index == 0
+        assert result.session_index == 0
+
+    def test_down_at_add_session_of_last_project_stays(self):
+        """j on add_session of last project stays put (no next project)."""
+        profile = _make_profile(
+            projects=[
+                {"name": "alpha", "path": "alpha"},
+                {"name": "beta", "path": "beta"},
+            ]
+        )
+        active = {"alpha:win": "alpha", "beta:win": "beta"}
+        # beta has 1 session, add_session at index 1
+        state = SidebarState(
+            project_index=1,
+            nav_level=1,
+            session_index=1,  # on add_session of last project
+            active_windows=active,
+        )
+        result = handle_key("j", state, profile)
+        assert result.project_index == 1
+        assert result.session_index == 1
+
+    def test_down_skips_projects_without_sessions(self):
+        """j on add_session skips projects with no sessions."""
+        profile = _make_profile(
+            projects=[
+                {"name": "alpha", "path": "alpha"},
+                {"name": "beta", "path": "beta"},
+                {"name": "gamma", "path": "gamma"},
+            ]
+        )
+        # Only alpha and gamma have sessions; beta has none
+        active = {"alpha:win": "alpha", "gamma:win": "gamma"}
+        state = SidebarState(
+            project_index=0,
+            nav_level=1,
+            session_index=1,  # on add_session of alpha
+            active_windows=active,
+        )
+        result = handle_key("j", state, profile)
+        assert result.project_index == 2, (
+            f"Expected project_index=2 (gamma), got {result.project_index}"
+        )
+        assert result.session_index == 0
+
+    def test_up_skips_projects_without_sessions(self):
+        """k on session_index=0 skips projects with no sessions."""
+        profile = _make_profile(
+            projects=[
+                {"name": "alpha", "path": "alpha"},
+                {"name": "beta", "path": "beta"},
+                {"name": "gamma", "path": "gamma"},
+            ]
+        )
+        # Only alpha and gamma have sessions; beta has none
+        active = {"alpha:win": "alpha", "gamma:win": "gamma"}
+        state = SidebarState(
+            project_index=2,
+            nav_level=1,
+            session_index=0,  # first session of gamma
+            active_windows=active,
+        )
+        result = handle_key("k", state, profile)
+        assert result.project_index == 0, (
+            f"Expected project_index=0 (alpha), got {result.project_index}"
+        )
+        assert result.session_index == 0  # alpha has 1 session, last = index 0
+
 
 # ---------------------------------------------------------------------------
 # Marquee scrolling for long names (Issue #8)
