@@ -98,9 +98,14 @@ def test_event_to_status_unknown_event_defaults_to_working() -> None:
     assert _EVENT_TO_STATUS.get("PostToolUseFailure", AgentStatus.WORKING) == AgentStatus.WORKING
 
 
-def test_event_to_status_has_exactly_four_keys() -> None:
-    """_EVENT_TO_STATUS maps the 4 known events."""
-    assert set(_EVENT_TO_STATUS.keys()) == {"UserPromptSubmit", "PermissionRequest", "Stop", "SessionEnd"}
+def test_event_to_status_session_start_maps_to_idle() -> None:
+    """SessionStart event maps to IDLE status (new session, agent at prompt)."""
+    assert _EVENT_TO_STATUS["SessionStart"] == AgentStatus.IDLE
+
+
+def test_event_to_status_has_exactly_five_keys() -> None:
+    """_EVENT_TO_STATUS maps the 5 known events."""
+    assert set(_EVENT_TO_STATUS.keys()) == {"SessionStart", "UserPromptSubmit", "PermissionRequest", "Stop", "SessionEnd"}
 
 
 # ---------------------------------------------------------------------------

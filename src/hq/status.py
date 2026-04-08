@@ -45,6 +45,7 @@ BADGE: dict[AgentStatus, str] = {
 
 
 _EVENT_TO_STATUS: dict[str, AgentStatus] = {
+    "SessionStart":      AgentStatus.IDLE,
     "UserPromptSubmit":  AgentStatus.WORKING,
     "PermissionRequest": AgentStatus.WAITING,
     "Stop":              AgentStatus.IDLE,
