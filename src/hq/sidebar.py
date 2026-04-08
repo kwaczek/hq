@@ -109,16 +109,19 @@ def _build_status_summary(agent_statuses: dict[str, AgentStatus]) -> str:
     if not agent_statuses:
         return ""
     working = sum(1 for s in agent_statuses.values() if s == AgentStatus.WORKING)
+    waiting = sum(1 for s in agent_statuses.values() if s == AgentStatus.WAITING)
     idle = sum(1 for s in agent_statuses.values() if s == AgentStatus.IDLE)
     errored = sum(1 for s in agent_statuses.values() if s == AgentStatus.ERRORED)
-    # Only show when at least one session is WORKING or IDLE (per UI-SPEC)
-    active = working + idle
+    # Only show when at least one session is WORKING, WAITING, or IDLE (per UI-SPEC)
+    active = working + waiting + idle
     if active == 0:
         return ""
-    total = working + idle + errored  # exclude OFFLINE from total count
+    total = working + waiting + idle + errored  # exclude OFFLINE from total count
     parts = []
     if working:
         parts.append(f"{working}[green]●[/green]")
+    if waiting:
+        parts.append(f"{waiting}[blue]?[/blue]")
     if idle:
         parts.append(f"{idle}[yellow]○[/yellow]")
     if errored:
@@ -166,13 +169,15 @@ def render_sidebar(profile: Profile, state: SidebarState | int) -> RenderableTyp
             counts = op["counts"]
             total_active = sum(
                 v for k, v in counts.items()
-                if k in (AgentStatus.WORKING, AgentStatus.IDLE, AgentStatus.ERRORED)
+                if k in (AgentStatus.WORKING, AgentStatus.WAITING, AgentStatus.IDLE, AgentStatus.ERRORED)
             )
             if total_active == 0:
                 continue
-            # Determine dominant badge (WORKING > IDLE > ERRORED > OFFLINE)
+            # Determine dominant badge (WORKING > WAITING > IDLE > ERRORED > OFFLINE)
             if counts.get(AgentStatus.WORKING, 0) > 0:
                 dom_badge = BADGE[AgentStatus.WORKING]
+            elif counts.get(AgentStatus.WAITING, 0) > 0:
+                dom_badge = BADGE[AgentStatus.WAITING]
             elif counts.get(AgentStatus.IDLE, 0) > 0:
                 dom_badge = BADGE[AgentStatus.IDLE]
             elif counts.get(AgentStatus.ERRORED, 0) > 0:
@@ -182,10 +187,13 @@ def render_sidebar(profile: Profile, state: SidebarState | int) -> RenderableTyp
             # Build count parts
             count_parts = []
             w = counts.get(AgentStatus.WORKING, 0)
+            wa = counts.get(AgentStatus.WAITING, 0)
             i = counts.get(AgentStatus.IDLE, 0)
             e = counts.get(AgentStatus.ERRORED, 0)
             if w:
                 count_parts.append(f"{w}●")
+            if wa:
+                count_parts.append(f"{wa}?")
             if i:
                 count_parts.append(f"{i}○")
             if e:
