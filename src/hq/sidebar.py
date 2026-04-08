@@ -547,6 +547,60 @@ def _apply_rename(state: "SidebarState", profile: "Profile") -> None:
 
 
 # ---------------------------------------------------------------------------
+# Reorder helpers
+# ---------------------------------------------------------------------------
+
+
+def _swap_projects(profile: Profile, idx_a: int, idx_b: int) -> None:
+    """Swap two projects in the profile and persist to config."""
+    projects = profile.projects
+    if 0 <= idx_a < len(projects) and 0 <= idx_b < len(projects):
+        projects[idx_a], projects[idx_b] = projects[idx_b], projects[idx_a]
+        # Persist to config
+        try:
+            config = load_config()
+            p = find_profile(config, profile.name)
+            if p is not None and idx_a < len(p.projects) and idx_b < len(p.projects):
+                p.projects[idx_a], p.projects[idx_b] = p.projects[idx_b], p.projects[idx_a]
+                save_config(config)
+        except Exception:
+            pass
+
+
+def _swap_sessions(
+    state: SidebarState,
+    profile: Profile,
+    project_index: int,
+    idx_a: int,
+    idx_b: int,
+) -> None:
+    """Swap two sessions (active_windows order) within a project.
+
+    Python dicts are insertion-ordered since 3.7. To swap two entries
+    we rebuild active_windows with the two window names exchanged
+    in position for the relevant project.
+    """
+    if project_index < 0 or project_index >= len(profile.projects):
+        return
+    proj = profile.projects[project_index]
+    proj_sessions = [wn for wn, pn in state.active_windows.items() if pn == proj.name]
+    if not (0 <= idx_a < len(proj_sessions) and 0 <= idx_b < len(proj_sessions)):
+        return
+    proj_sessions[idx_a], proj_sessions[idx_b] = proj_sessions[idx_b], proj_sessions[idx_a]
+    # Rebuild active_windows preserving order: replace project's sessions in new order
+    new_windows: dict[str, str] = {}
+    proj_session_set = {wn for wn, pn in state.active_windows.items() if pn == proj.name}
+    proj_iter = iter(proj_sessions)
+    for wn, pn in state.active_windows.items():
+        if wn in proj_session_set:
+            reordered_wn = next(proj_iter)
+            new_windows[reordered_wn] = pn
+        else:
+            new_windows[wn] = pn
+    state.active_windows = new_windows
+
+
+# ---------------------------------------------------------------------------
 # State machine keyboard handler (extracted for testability)
 # ---------------------------------------------------------------------------
 
@@ -676,6 +730,36 @@ def handle_key(
                             if jsonl_path is not None:
                                 state.session_labels[wname] = "naming..."
                                 request_ai_name(wname, jsonl_path)
+
+        elif key == "J":
+            # Move current item down (Shift+J)
+            if state.nav_level == 0 and state.project_index < num_projects:
+                next_idx = state.project_index + 1
+                if next_idx < num_projects:
+                    _swap_projects(profile, state.project_index, next_idx)
+                    state.project_index = next_idx
+            elif state.nav_level == 1:
+                sessions = _get_project_sessions(profile, state.active_windows, state.project_index)
+                if state.session_index < len(sessions):
+                    next_idx = state.session_index + 1
+                    if next_idx < len(sessions):
+                        _swap_sessions(state, profile, state.project_index, state.session_index, next_idx)
+                        state.session_index = next_idx
+
+        elif key == "K":
+            # Move current item up (Shift+K)
+            if state.nav_level == 0 and state.project_index < num_projects:
+                prev_idx = state.project_index - 1
+                if prev_idx >= 0:
+                    _swap_projects(profile, state.project_index, prev_idx)
+                    state.project_index = prev_idx
+            elif state.nav_level == 1:
+                sessions = _get_project_sessions(profile, state.active_windows, state.project_index)
+                if state.session_index < len(sessions):
+                    prev_idx = state.session_index - 1
+                    if prev_idx >= 0:
+                        _swap_sessions(state, profile, state.project_index, state.session_index, prev_idx)
+                        state.session_index = prev_idx
 
     elif state.mode == SidebarMode.RENAME_INPUT:
         if key == readchar.key.ESC:

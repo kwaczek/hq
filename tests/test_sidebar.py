@@ -1850,3 +1850,176 @@ class TestAddSessionButton:
         state = SidebarState(project_index=0, nav_level=0)
         output = _render_to_str(profile, state)
         assert "[+] Add project" in output
+
+
+# ---------------------------------------------------------------------------
+# Reorder via keyboard (Issue #7)
+# ---------------------------------------------------------------------------
+
+
+class TestReorderProjects:
+    """Tests for reordering projects with Shift+J/K."""
+
+    def test_shift_j_moves_project_down(self):
+        """Shift+J swaps the current project with the one below it."""
+        from unittest.mock import patch
+
+        profile = _make_profile(
+            projects=[
+                {"name": "alpha", "path": "alpha"},
+                {"name": "beta", "path": "beta"},
+                {"name": "gamma", "path": "gamma"},
+            ]
+        )
+        state = SidebarState(project_index=0, nav_level=0)
+
+        with patch("hq.sidebar.load_config"), patch("hq.sidebar.save_config"):
+            result = handle_key("J", state, profile)
+
+        assert result.project_index == 1
+        assert profile.projects[0].name == "beta"
+        assert profile.projects[1].name == "alpha"
+        assert profile.projects[2].name == "gamma"
+
+    def test_shift_k_moves_project_up(self):
+        """Shift+K swaps the current project with the one above it."""
+        from unittest.mock import patch
+
+        profile = _make_profile(
+            projects=[
+                {"name": "alpha", "path": "alpha"},
+                {"name": "beta", "path": "beta"},
+                {"name": "gamma", "path": "gamma"},
+            ]
+        )
+        state = SidebarState(project_index=2, nav_level=0)
+
+        with patch("hq.sidebar.load_config"), patch("hq.sidebar.save_config"):
+            result = handle_key("K", state, profile)
+
+        assert result.project_index == 1
+        assert profile.projects[0].name == "alpha"
+        assert profile.projects[1].name == "gamma"
+        assert profile.projects[2].name == "beta"
+
+    def test_shift_j_at_last_project_is_noop(self):
+        """Shift+J on the last project does nothing."""
+        profile = _make_profile(
+            projects=[
+                {"name": "alpha", "path": "alpha"},
+                {"name": "beta", "path": "beta"},
+            ]
+        )
+        state = SidebarState(project_index=1, nav_level=0)
+        result = handle_key("J", state, profile)
+        assert result.project_index == 1
+        assert profile.projects[0].name == "alpha"
+        assert profile.projects[1].name == "beta"
+
+    def test_shift_k_at_first_project_is_noop(self):
+        """Shift+K on the first project does nothing."""
+        profile = _make_profile(
+            projects=[
+                {"name": "alpha", "path": "alpha"},
+                {"name": "beta", "path": "beta"},
+            ]
+        )
+        state = SidebarState(project_index=0, nav_level=0)
+        result = handle_key("K", state, profile)
+        assert result.project_index == 0
+        assert profile.projects[0].name == "alpha"
+
+    def test_shift_j_on_add_project_is_noop(self):
+        """Shift+J on the add_project sentinel does nothing."""
+        profile = _make_profile(
+            projects=[{"name": "alpha", "path": "alpha"}]
+        )
+        state = SidebarState(project_index=1, nav_level=0)  # add_project
+        result = handle_key("J", state, profile)
+        assert result.project_index == 1
+
+
+class TestReorderSessions:
+    """Tests for reordering sessions with Shift+J/K at session level."""
+
+    def test_shift_j_moves_session_down(self):
+        """Shift+J at session level swaps sessions within their project."""
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}]
+        )
+        state = SidebarState(
+            project_index=0,
+            nav_level=1,
+            session_index=0,
+            active_windows={"myproj:aaa": "myproj", "myproj:bbb": "myproj"},
+        )
+        result = handle_key("J", state, profile)
+        assert result.session_index == 1
+        # Verify order changed
+        from hq.sidebar import _get_project_sessions
+        sessions = _get_project_sessions(profile, result.active_windows, 0)
+        assert sessions[0] == "myproj:bbb"
+        assert sessions[1] == "myproj:aaa"
+
+    def test_shift_k_moves_session_up(self):
+        """Shift+K at session level swaps sessions within their project."""
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}]
+        )
+        state = SidebarState(
+            project_index=0,
+            nav_level=1,
+            session_index=1,
+            active_windows={"myproj:aaa": "myproj", "myproj:bbb": "myproj"},
+        )
+        result = handle_key("K", state, profile)
+        assert result.session_index == 0
+        from hq.sidebar import _get_project_sessions
+        sessions = _get_project_sessions(profile, result.active_windows, 0)
+        assert sessions[0] == "myproj:bbb"
+        assert sessions[1] == "myproj:aaa"
+
+    def test_shift_j_at_last_session_is_noop(self):
+        """Shift+J on the last session does nothing."""
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}]
+        )
+        state = SidebarState(
+            project_index=0,
+            nav_level=1,
+            session_index=1,
+            active_windows={"myproj:aaa": "myproj", "myproj:bbb": "myproj"},
+        )
+        result = handle_key("J", state, profile)
+        assert result.session_index == 1  # unchanged
+        from hq.sidebar import _get_project_sessions
+        sessions = _get_project_sessions(profile, result.active_windows, 0)
+        assert sessions[0] == "myproj:aaa"  # unchanged
+
+    def test_shift_k_at_first_session_is_noop(self):
+        """Shift+K on the first session does nothing."""
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}]
+        )
+        state = SidebarState(
+            project_index=0,
+            nav_level=1,
+            session_index=0,
+            active_windows={"myproj:aaa": "myproj", "myproj:bbb": "myproj"},
+        )
+        result = handle_key("K", state, profile)
+        assert result.session_index == 0
+
+    def test_shift_j_on_add_session_is_noop(self):
+        """Shift+J on the add_session button does nothing."""
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}]
+        )
+        state = SidebarState(
+            project_index=0,
+            nav_level=1,
+            session_index=1,  # add_session (1 session at 0)
+            active_windows={"myproj:aaa": "myproj"},
+        )
+        result = handle_key("J", state, profile)
+        assert result.session_index == 1  # unchanged
