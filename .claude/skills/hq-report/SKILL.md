@@ -19,13 +19,9 @@ The user's message after `/hq-report` is free-form text describing one or more i
 
 ### 1. Scan codebase for valid areas
 
-Use the Glob tool to list `src/hq/*.py` files. Strip the `.py` extension to get valid area names. These are the areas you can assign issues to:
+Use the Glob tool to list `src/hq/*.py` files. Strip the `.py` extension (and exclude `__init__`) to get valid area names. The glob result is your authoritative area list — do not use a hardcoded list.
 
-```
-sidebar, config, launcher, sessions, naming, models, cli, profile_cli, project_cli, inspector, doctor, state, status, agents
-```
-
-If an issue doesn't map to any module, use `general`.
+If an issue doesn't map to any module from the glob result, use `general`.
 
 ### 2. Load existing backlog
 
@@ -41,17 +37,19 @@ issues: []
 Split the user's free-form message into individual issues. Look for natural boundaries: commas, "also", "and", "another thing", sentence breaks, or topic shifts. Each distinct bug or feature request is one issue.
 
 **Special commands** — detect and handle these instead of creating issues:
-- "change #N to SIZE" → update issue N's size field
-- "change #N to TYPE" → update issue N's type field
+- "change #N size to VALUE" → update issue N's size field
+- "change #N type to VALUE" → update issue N's type field
 - "change #N area to AREA" → update issue N's area field
 - "delete #N" or "remove #N" → set issue N's status to `wont-fix`
+
+After processing any special command, save the updated BACKLOG.yaml immediately and show a confirmation (e.g., "Updated #4: size → medium"). Then stop — do not continue to steps 4-7.
 
 ### 4. Match against existing issues
 
 For each parsed issue, compare it against ALL existing issues in the backlog (pending, in-progress, AND completed). Compare by title, description, and area similarity.
 
 - **Clear match to an existing issue** → update that issue:
-  - If status is `completed`: set status back to `pending`, clear the `completed` field, append the user's new context to `description`, add a history entry like `"2026-04-08: Reopened — <new context>"`
+  - If status is `completed`: set status back to `pending`, set `completed` to `null`, append the user's new context to `description`, add a history entry like `"2026-04-08: Reopened — <new context>"`
   - If status is `pending` or `in-progress`: append the user's new context to `description`, add a history entry like `"2026-04-08: Updated — <new context>"`
 - **Ambiguous match (could be 2+ existing issues)** → ask the user: "This sounds related to #4 and #7 — which one, or is this new?"
 - **No match** → create a new issue (proceed to step 5)

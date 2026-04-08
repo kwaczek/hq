@@ -29,7 +29,7 @@ Filter issues based on the invocation:
 - **By area**: select issues where `status: pending` AND `area` matches the arg
 - **By ID**: select the issue with that ID regardless of status (allows retrying in-progress issues)
 
-Skip issues with `status: in-progress` unless targeted by specific ID.
+Skip issues with `status: in-progress`, `completed`, or `wont-fix` unless targeted by specific ID. Area matching is exact string match against the `area` field.
 
 If no issues match the filter, report "No pending issues found." and stop.
 
@@ -56,7 +56,7 @@ sessions: [#8 small]
 
 Within each area group, split into agent assignments:
 
-- **Large issues** → each gets its own dedicated agent
+- **Large issues** → each gets exactly one dedicated agent. Never batch multiple large issues together.
 - **Small and medium issues** in the same area → batched into one agent
 
 Example for the sidebar group above:
@@ -104,6 +104,9 @@ For each issue:
 5. Run tests: pytest tests/test_<area>.py -v
 6. Commit with message: "fix: <short description> (closes #<id>)"
 
+When all issues are done, end your response with:
+DONE: #<id>, #<id>
+
 If anything is ambiguous — if you're unsure what the user wants or there are multiple valid approaches — DO NOT GUESS. Instead, return your questions in this format:
 
 QUESTIONS:
@@ -135,7 +138,10 @@ Read both files to understand the current code before making changes.
 
 ## Instructions
 
-For each issue, use the /gsd-quick skill to execute the fix. This gives you atomic commits and state tracking.
+For each issue independently, invoke /gsd-quick once with the issue description as the task. This gives you atomic commits and state tracking.
+
+When all issues are done, end your response with:
+DONE: #<id>, #<id>
 
 If anything is ambiguous — if you're unsure what the user wants or there are multiple valid approaches — DO NOT GUESS. Instead, return your questions in this format:
 
@@ -197,10 +203,10 @@ Issue #8 (sessions): "Rename doesn't update tmux title"
 ```
 
 - Wait for the user to answer
-- Send answers back to the agent via SendMessage with the agent's name
-- The agent continues working after receiving answers
+- Re-dispatch a new agent with the original prompt plus an appended "## Answers to your questions" section containing the user's answers. Use the same isolation and strategy as the original agent.
 
-**Agent completed successfully:**
+**Agent returned DONE:**
+- Parse the `DONE: #<id>, #<id>` line to identify completed issues
 - The worktree auto-merges if the agent made changes
 - If merge conflict occurs, attempt resolution. If unresolvable, flag to user.
 
