@@ -252,7 +252,7 @@ def _render_rename_input(
                 if is_selected:
                     label = f"[bold]> {proj.name}[/bold]"
                 else:
-                    label = f"  {proj.name}"
+                    label = f"[bold]  {proj.name}[/bold]"
             node = tree.add(label)
             project_nodes[proj_idx] = node
 
@@ -314,7 +314,7 @@ def _render_project_list(
             if is_selected:
                 label = f"[bold]> {proj.name}[/bold]"
             else:
-                label = f"  {proj.name}"
+                label = f"[bold]  {proj.name}[/bold]"
             node = tree.add(label)
             project_nodes[proj_idx] = node
 
@@ -376,7 +376,7 @@ def _render_project_menu(
                 else:
                     proj_node.add(f"[dim]  {menu_label}[/dim]")
         else:
-            tree.add(f"  {proj.name}")
+            tree.add(f"[bold]  {proj.name}[/bold]")
 
 
 def _render_resume_list(
@@ -400,7 +400,7 @@ def _render_resume_list(
                     entry = _format_resume_entry(info, is_sess_selected)
                     proj_node.add(entry)
         else:
-            tree.add(f"  {proj.name}")
+            tree.add(f"[bold]  {proj.name}[/bold]")
 
 
 def _scan_directories(path: Path, profile: Profile) -> list[str]:
