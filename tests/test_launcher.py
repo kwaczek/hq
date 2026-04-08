@@ -146,6 +146,82 @@ def test_launch_picker_invalid_choice_exits() -> None:
     assert exc_info.value.code == 1
 
 
+def test_launch_picker_selects_all_by_zero() -> None:
+    """Entering '0' with 2+ profiles calls launch_profile for each."""
+    prof1 = MagicMock()
+    prof1.name = "PERSONAL"
+    prof1.root = "/Users/test"
+    prof1.color = "green"
+    proj_a = MagicMock()
+    proj_a.name = "project-a"
+    prof1.projects = [proj_a]
+
+    prof2 = MagicMock()
+    prof2.name = "WORK"
+    prof2.root = "/Users/work"
+    prof2.color = "blue"
+    prof2.projects = []
+
+    mock_config = MagicMock()
+    mock_config.profiles = [prof1, prof2]
+
+    with patch("hq.launcher.load_config", return_value=mock_config), \
+         patch("hq.launcher.Prompt.ask", return_value="0"), \
+         patch("hq.launcher.launch_profile") as mock_launch:
+        launcher_mod.launch_picker()
+
+    assert mock_launch.call_count == 2
+    mock_launch.assert_any_call("PERSONAL")
+    mock_launch.assert_any_call("WORK")
+
+
+def test_launch_picker_selects_all_by_name() -> None:
+    """Entering 'all' with 2+ profiles calls launch_profile for each."""
+    prof1 = MagicMock()
+    prof1.name = "PERSONAL"
+    prof1.root = "/Users/test"
+    prof1.color = "green"
+    proj_a = MagicMock()
+    proj_a.name = "project-a"
+    prof1.projects = [proj_a]
+
+    prof2 = MagicMock()
+    prof2.name = "WORK"
+    prof2.root = "/Users/work"
+    prof2.color = "blue"
+    prof2.projects = []
+
+    mock_config = MagicMock()
+    mock_config.profiles = [prof1, prof2]
+
+    with patch("hq.launcher.load_config", return_value=mock_config), \
+         patch("hq.launcher.Prompt.ask", return_value="all"), \
+         patch("hq.launcher.launch_profile") as mock_launch:
+        launcher_mod.launch_picker()
+
+    assert mock_launch.call_count == 2
+    mock_launch.assert_any_call("PERSONAL")
+    mock_launch.assert_any_call("WORK")
+
+
+def test_launch_picker_zero_with_single_profile_is_error() -> None:
+    """Entering '0' with only 1 profile raises SystemExit(1)."""
+    prof = MagicMock()
+    prof.name = "PERSONAL"
+    prof.root = "/Users/test"
+    prof.color = "green"
+    prof.projects = []
+
+    mock_config = MagicMock()
+    mock_config.profiles = [prof]
+
+    with patch("hq.launcher.load_config", return_value=mock_config), \
+         patch("hq.launcher.Prompt.ask", return_value="0"):
+        with pytest.raises(SystemExit) as exc_info:
+            launcher_mod.launch_picker()
+    assert exc_info.value.code == 1
+
+
 # ---------------------------------------------------------------------------
 # detect_existing_tmux_session (D-14, Pattern 6)
 # ---------------------------------------------------------------------------
