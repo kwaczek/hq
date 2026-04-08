@@ -1758,6 +1758,263 @@ def test_multi_mode_no_cross_profile_footer() -> None:
     )
 
 
+# ---------------------------------------------------------------------------
+# Dead agent pruning (260408-fjw)
+# ---------------------------------------------------------------------------
+
+
+class _MockWindowObj:
+    """Minimal mock for a tmux window object with kill_window()."""
+
+    def __init__(self, name: str) -> None:
+        self.window_name = name
+        self.killed = False
+
+    def kill_window(self) -> None:
+        self.killed = True
+
+
+class _MockWindowList(list):
+    """List subclass that supports .filter(window_name=...) like libtmux."""
+
+    def filter(self, *, window_name: str) -> list:
+        return [w for w in self if w.window_name == window_name]
+
+
+class _MockTmuxSessionForPrune:
+    """Mock tmux session that tracks which windows were killed."""
+
+    def __init__(self, window_names: list[str]) -> None:
+        self._windows = _MockWindowList([_MockWindowObj(n) for n in window_names])
+
+    @property
+    def windows(self) -> _MockWindowList:
+        return self._windows
+
+
+class TestPruneDeadAgents:
+    """Tests for _prune_dead_agents: auto-removal of OFFLINE/ERRORED sessions."""
+
+    def test_offline_past_timeout_removed(self) -> None:
+        """OFFLINE window tracked for >30s is removed from all state dicts."""
+        from hq.sidebar import DEAD_SESSION_TIMEOUT, _prune_dead_agents
+
+        state = SidebarState(
+            active_windows={"app:abc": "app"},
+            agent_statuses={"app:abc": AgentStatus.OFFLINE},
+            session_labels={"app:abc": "some label"},
+            manual_labels={"app:abc"},
+        )
+        # Simulate dead_since 31 seconds ago
+        import time
+        state.dead_since = {"app:abc": time.monotonic() - DEAD_SESSION_TIMEOUT - 1}
+        tmux = _MockTmuxSessionForPrune(["app:abc"])
+
+        _prune_dead_agents(state, tmux)
+
+        assert "app:abc" not in state.active_windows
+        assert "app:abc" not in state.agent_statuses
+        assert "app:abc" not in state.session_labels
+        assert "app:abc" not in state.manual_labels
+        assert "app:abc" not in state.dead_since
+
+    def test_errored_past_timeout_removed(self) -> None:
+        """ERRORED window tracked for >30s is removed similarly."""
+        from hq.sidebar import DEAD_SESSION_TIMEOUT, _prune_dead_agents
+
+        state = SidebarState(
+            active_windows={"app:def": "app"},
+            agent_statuses={"app:def": AgentStatus.ERRORED},
+            session_labels={"app:def": "err label"},
+            manual_labels={"app:def"},
+        )
+        import time
+        state.dead_since = {"app:def": time.monotonic() - DEAD_SESSION_TIMEOUT - 1}
+        tmux = _MockTmuxSessionForPrune(["app:def"])
+
+        _prune_dead_agents(state, tmux)
+
+        assert "app:def" not in state.active_windows
+        assert "app:def" not in state.agent_statuses
+        assert "app:def" not in state.session_labels
+        assert "app:def" not in state.manual_labels
+
+    def test_offline_under_timeout_remains(self) -> None:
+        """OFFLINE window tracked for <30s remains in all dicts."""
+        from hq.sidebar import DEAD_SESSION_TIMEOUT, _prune_dead_agents
+
+        state = SidebarState(
+            active_windows={"app:ghi": "app"},
+            agent_statuses={"app:ghi": AgentStatus.OFFLINE},
+            session_labels={"app:ghi": "still alive"},
+        )
+        import time
+        state.dead_since = {"app:ghi": time.monotonic() - DEAD_SESSION_TIMEOUT + 10}
+        tmux = _MockTmuxSessionForPrune(["app:ghi"])
+
+        _prune_dead_agents(state, tmux)
+
+        assert "app:ghi" in state.active_windows
+        assert "app:ghi" in state.agent_statuses
+        assert "app:ghi" in state.session_labels
+
+    def test_recovery_from_offline_to_working(self) -> None:
+        """Window transitioning from OFFLINE to WORKING is removed from dead_since but kept."""
+        from hq.sidebar import _prune_dead_agents
+
+        state = SidebarState(
+            active_windows={"app:jkl": "app"},
+            agent_statuses={"app:jkl": AgentStatus.WORKING},
+        )
+        import time
+        state.dead_since = {"app:jkl": time.monotonic() - 10}
+        tmux = _MockTmuxSessionForPrune(["app:jkl"])
+
+        _prune_dead_agents(state, tmux)
+
+        assert "app:jkl" in state.active_windows
+        assert "app:jkl" not in state.dead_since
+
+    def test_recovery_from_offline_to_idle(self) -> None:
+        """Window transitioning from OFFLINE to IDLE is removed from dead_since but kept."""
+        from hq.sidebar import _prune_dead_agents
+
+        state = SidebarState(
+            active_windows={"app:mno": "app"},
+            agent_statuses={"app:mno": AgentStatus.IDLE},
+        )
+        import time
+        state.dead_since = {"app:mno": time.monotonic() - 10}
+        tmux = _MockTmuxSessionForPrune(["app:mno"])
+
+        _prune_dead_agents(state, tmux)
+
+        assert "app:mno" in state.active_windows
+        assert "app:mno" not in state.dead_since
+
+    def test_multiple_dead_only_past_timeout_removed(self) -> None:
+        """Multiple dead windows: only those past 30s are removed."""
+        from hq.sidebar import DEAD_SESSION_TIMEOUT, _prune_dead_agents
+
+        state = SidebarState(
+            active_windows={
+                "app:old": "app",
+                "app:new": "app",
+            },
+            agent_statuses={
+                "app:old": AgentStatus.OFFLINE,
+                "app:new": AgentStatus.OFFLINE,
+            },
+            session_labels={
+                "app:old": "old label",
+                "app:new": "new label",
+            },
+        )
+        import time
+        now = time.monotonic()
+        state.dead_since = {
+            "app:old": now - DEAD_SESSION_TIMEOUT - 5,  # past timeout
+            "app:new": now - DEAD_SESSION_TIMEOUT + 10,  # not yet
+        }
+        tmux = _MockTmuxSessionForPrune(["app:old", "app:new"])
+
+        _prune_dead_agents(state, tmux)
+
+        assert "app:old" not in state.active_windows
+        assert "app:new" in state.active_windows
+
+    def test_prune_kills_tmux_window(self) -> None:
+        """Pruning kills the tmux window via tmux_session.windows.filter(...)."""
+        from hq.sidebar import DEAD_SESSION_TIMEOUT, _prune_dead_agents
+
+        state = SidebarState(
+            active_windows={"app:kill": "app"},
+            agent_statuses={"app:kill": AgentStatus.OFFLINE},
+        )
+        import time
+        state.dead_since = {"app:kill": time.monotonic() - DEAD_SESSION_TIMEOUT - 1}
+        tmux = _MockTmuxSessionForPrune(["app:kill"])
+
+        _prune_dead_agents(state, tmux)
+
+        killed_windows = [w for w in tmux.windows if w.killed]
+        assert len(killed_windows) == 1
+        assert killed_windows[0].window_name == "app:kill"
+
+    def test_new_offline_starts_tracking(self) -> None:
+        """First time seeing OFFLINE status adds window to dead_since."""
+        from hq.sidebar import _prune_dead_agents
+
+        state = SidebarState(
+            active_windows={"app:fresh": "app"},
+            agent_statuses={"app:fresh": AgentStatus.OFFLINE},
+        )
+        state.dead_since = {}
+        tmux = _MockTmuxSessionForPrune(["app:fresh"])
+
+        _prune_dead_agents(state, tmux)
+
+        assert "app:fresh" in state.dead_since
+        # Window should still be present (just started tracking)
+        assert "app:fresh" in state.active_windows
+
+
+class TestPruneDeadAgentsMulti:
+    """Tests for _prune_dead_agents_multi: multi-mode with prefixed keys."""
+
+    def test_multi_mode_prefixed_keys(self) -> None:
+        """_prune_dead_agents_multi handles prefixed keys correctly."""
+        from hq.sidebar import DEAD_SESSION_TIMEOUT, _prune_dead_agents_multi
+
+        state = SidebarState(
+            active_windows={
+                "PROF1/app:abc": "app",
+                "PROF2/app:def": "app",
+            },
+            agent_statuses={
+                "PROF1/app:abc": AgentStatus.OFFLINE,
+                "PROF2/app:def": AgentStatus.WORKING,
+            },
+            session_labels={"PROF1/app:abc": "label1"},
+            manual_labels={"PROF1/app:abc"},
+        )
+        import time
+        state.dead_since = {
+            "PROF1/app:abc": time.monotonic() - DEAD_SESSION_TIMEOUT - 1,
+        }
+        tmux = _MockTmuxSessionForPrune(["app:abc"])
+
+        _prune_dead_agents_multi(state, "PROF1", tmux)
+
+        # PROF1 window should be removed
+        assert "PROF1/app:abc" not in state.active_windows
+        assert "PROF1/app:abc" not in state.agent_statuses
+        assert "PROF1/app:abc" not in state.session_labels
+        assert "PROF1/app:abc" not in state.manual_labels
+        # PROF2 window should remain untouched
+        assert "PROF2/app:def" in state.active_windows
+
+    def test_multi_mode_kills_tmux_by_bare_name(self) -> None:
+        """Multi-mode strips prefix when killing tmux window."""
+        from hq.sidebar import DEAD_SESSION_TIMEOUT, _prune_dead_agents_multi
+
+        state = SidebarState(
+            active_windows={"PROF1/app:kill": "app"},
+            agent_statuses={"PROF1/app:kill": AgentStatus.OFFLINE},
+        )
+        import time
+        state.dead_since = {
+            "PROF1/app:kill": time.monotonic() - DEAD_SESSION_TIMEOUT - 1,
+        }
+        tmux = _MockTmuxSessionForPrune(["app:kill"])
+
+        _prune_dead_agents_multi(state, "PROF1", tmux)
+
+        killed_windows = [w for w in tmux.windows if w.killed]
+        assert len(killed_windows) == 1
+        assert killed_windows[0].window_name == "app:kill"
+
+
 def test_active_windows_prefix_no_collision() -> None:
     """Two profiles with identically-named projects are distinguished by prefix in active_windows."""
     prof_a = _make_profile(name="PROF_A", color="blue", projects=[
