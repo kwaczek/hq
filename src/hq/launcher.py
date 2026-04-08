@@ -280,41 +280,19 @@ def launch_picker() -> None:
         )
         raise SystemExit(0)
 
-    multi = len(config.profiles) >= 2
-
     # Display profiles per UI-SPEC profile picker layout
     console.print("\nAvailable profiles:\n")
-
-    if multi:
-        console.print("  0. Launch all profiles\n")
-
     for i, prof in enumerate(config.profiles):
         rc = rich_color(prof.color)
         num = i + 1
-        console.print(f"  {num}. [{rc}]●[/{rc}] {prof.name}   {prof.root}")
-        if prof.projects:
-            for j, project in enumerate(prof.projects):
-                tree_char = "└──" if j == len(prof.projects) - 1 else "├──"
-                console.print(f"     {tree_char} {project.name}")
-        else:
-            console.print("     [dim](no projects)[/dim]")
-        console.print()
+        proj_count = len(prof.projects)
+        console.print(
+            f"  {num}. [{rc}]●[/{rc}] {prof.name}   {prof.root}   {proj_count} projects"
+        )
 
-    # Prompt text depends on number of profiles
-    if multi:
-        prompt_text = "Select profile (number or name, or 0/all for all)"
-    else:
-        prompt_text = "Select profile (number or name)"
-    choice = Prompt.ask(prompt_text)
-
-    # Handle "launch all" selection
-    if choice.strip() == "0" or choice.strip().lower() == "all":
-        if not multi:
-            console.print('[red]Error:[/] "Launch all" requires 2+ profiles.')
-            raise SystemExit(1)
-        for prof in config.profiles:
-            launch_profile(prof.name)
-        return
+    console.print()
+    # Simple numbered or name selection (per RESEARCH Open Question 1)
+    choice = Prompt.ask("Select profile (number or name)")
 
     # Try as number first
     try:
