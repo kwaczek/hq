@@ -21,7 +21,7 @@ from rich.text import Text
 from rich.tree import Tree
 
 from hq.agents import build_agent_command
-from hq.config import add_project, load_config, save_config
+from hq.config import add_project, find_profile, load_config, save_config
 from hq.models import Profile, Project
 from hq.sessions import SessionInfo, get_session_topic, list_sessions
 from hq.status import AgentStatus, BADGE, StatusPoller, get_other_profile_summaries
@@ -47,6 +47,7 @@ class SidebarMode(Enum):
     PROJECT_MENU = auto()  # Inline "New session / Resume session" menu
     RESUME_LIST = auto()   # Session resume list for a project
     ADD_PROJECT = auto()   # Inline folder browser for adding a new project
+    RENAME_INPUT = auto()  # Inline text input for renaming sessions/projects
 
 
 @dataclass
@@ -62,6 +63,9 @@ class SidebarState:
     browser_path: Path | None = None       # current directory being browsed (absolute)
     browser_index: int = 0                 # selected item in folder list
     browser_entries: list[str] = field(default_factory=list)  # cached directory listing
+    rename_buffer: str = ""                # text being typed during rename
+    rename_target: str | None = None       # "session:{window_name}" or "project:{flat_index}"
+    manual_labels: set[str] = field(default_factory=set)  # window names with manually set labels
 
 
 # ---------------------------------------------------------------------------
@@ -143,6 +147,8 @@ def render_sidebar(profile: Profile, state: SidebarState | int) -> RenderableTyp
     if _state.mode == SidebarMode.ADD_PROJECT:
         # ADD_PROJECT folder browser works regardless of whether profile has projects
         _render_add_project(tree, profile, _state)
+    elif _state.mode == SidebarMode.RENAME_INPUT:
+        _render_rename_input(tree, profile, _state)
     elif _state.mode == SidebarMode.PROJECT_LIST:
         _render_project_list(tree, profile, _state)
     elif _state.mode == SidebarMode.PROJECT_MENU:
@@ -192,7 +198,7 @@ def render_sidebar(profile: Profile, state: SidebarState | int) -> RenderableTyp
 
     # Help footer — updated for Phase 3 to include Esc  back (per UI-SPEC Copywriting Contract)
     footer = Text(
-        "j/k  navigate   Enter  select   Esc  back   q  quit",
+        "j/k  navigate   Enter  select   r  rename   Esc  back   q  quit",
         style="dim",
     )
 
@@ -220,6 +226,73 @@ def render_sidebar(profile: Profile, state: SidebarState | int) -> RenderableTyp
         )
 
     return layout
+
+
+def _render_rename_input(
+    tree: Tree,
+    profile: Profile,
+    state: SidebarState,
+) -> None:
+    """Render RENAME_INPUT mode: project list with inline text field on the rename target row."""
+    flat = _build_flat_items(profile, state.active_windows)
+
+    # Determine which flat_idx is being renamed (cursor stays on the selected row)
+    rename_flat_idx = state.project_index
+
+    project_nodes: dict[int, object] = {}
+    for item_type, item_value in flat:
+        if item_type == "project":
+            proj_idx = int(item_value)
+            flat_idx = flat.index(("project", proj_idx))
+            proj = profile.projects[proj_idx]
+            if flat_idx == rename_flat_idx and state.rename_target and state.rename_target.startswith("project:"):
+                label = f"[bold]> [renaming: {state.rename_buffer}|][/bold]"
+            else:
+                is_selected = state.project_index == flat_idx
+                if is_selected:
+                    label = f"[bold]> {proj.name}[/bold]"
+                else:
+                    label = f"  {proj.name}"
+            node = tree.add(label)
+            project_nodes[proj_idx] = node
+
+    # Session nodes (same logic as _render_project_list but with rename overlay)
+    for flat_idx, (item_type, item_value) in enumerate(flat):
+        if item_type != "session":
+            continue
+        wname = str(item_value)
+        pname = state.active_windows[wname]
+        proj_idx_for_session = None
+        for pi, proj in enumerate(profile.projects):
+            if proj.name == pname:
+                proj_idx_for_session = pi
+                break
+        if proj_idx_for_session is None:
+            continue
+
+        agent_status = state.agent_statuses.get(wname, AgentStatus.OFFLINE)
+        badge = BADGE[agent_status]
+        display_label = state.session_labels.get(wname)
+
+        if flat_idx == rename_flat_idx and state.rename_target and state.rename_target.startswith("session:"):
+            session_label = f"[bold]{badge} [renaming: {state.rename_buffer}|][/bold]"
+        else:
+            if display_label is not None:
+                node_text = f"{pname}: {display_label}"
+            else:
+                node_text = wname
+            is_selected = state.project_index == flat_idx
+            if is_selected:
+                session_label = f"[bold]{badge} {node_text}[/bold]"
+            else:
+                session_label = f"{badge} {node_text}"
+
+        project_node = project_nodes.get(proj_idx_for_session)
+        if project_node is not None:
+            project_node.add(session_label)  # type: ignore[attr-defined]
+
+    # [+] Add project row (non-interactive in rename mode)
+    tree.add("[dim]  [+] Add project[/dim]")
 
 
 def _render_project_list(
@@ -415,6 +488,44 @@ def _format_resume_entry(info: SessionInfo, selected: bool) -> str:
 
 
 # ---------------------------------------------------------------------------
+# Rename helpers
+# ---------------------------------------------------------------------------
+
+
+def _apply_rename(state: "SidebarState", profile: "Profile") -> None:
+    """Apply the current rename buffer to the rename target."""
+    target = state.rename_target
+    if target is None or not state.rename_buffer.strip():
+        return  # empty name — treat as cancel
+
+    new_name = state.rename_buffer.strip()
+
+    if target.startswith("session:"):
+        window_name = target[len("session:"):]
+        state.session_labels[window_name] = new_name
+        state.manual_labels.add(window_name)
+
+    elif target.startswith("project:"):
+        proj_idx = int(target[len("project:"):])
+        if 0 <= proj_idx < len(profile.projects):
+            old_name = profile.projects[proj_idx].name
+            profile.projects[proj_idx].name = new_name
+            # Update active_windows keys referencing the old project name
+            for wname, pname in list(state.active_windows.items()):
+                if pname == old_name:
+                    state.active_windows[wname] = new_name
+            # Persist to config
+            try:
+                config = load_config()
+                p = find_profile(config, profile.name)
+                if p is not None and proj_idx < len(p.projects):
+                    p.projects[proj_idx].name = new_name
+                    save_config(config)
+            except Exception:
+                pass
+
+
+# ---------------------------------------------------------------------------
 # State machine keyboard handler (extracted for testability)
 # ---------------------------------------------------------------------------
 
@@ -466,6 +577,40 @@ def handle_key(
                     state.browser_path = root_path
                     state.browser_entries = _scan_directories(root_path, profile)
                     state.browser_index = 0
+
+        elif key == "r":
+            if state.project_index < len(flat):
+                item_type, item_value = flat[state.project_index]
+                if item_type == "session":
+                    wname = str(item_value)
+                    state.rename_target = f"session:{wname}"
+                    state.rename_buffer = state.session_labels.get(wname, wname)
+                    state.mode = SidebarMode.RENAME_INPUT
+                elif item_type == "project":
+                    proj_idx = int(item_value)
+                    state.rename_target = f"project:{proj_idx}"
+                    state.rename_buffer = profile.projects[proj_idx].name
+                    state.mode = SidebarMode.RENAME_INPUT
+                # add_project sentinel: do nothing
+
+    elif state.mode == SidebarMode.RENAME_INPUT:
+        if key == readchar.key.ESC:
+            # Cancel rename
+            state.mode = SidebarMode.PROJECT_LIST
+            state.rename_buffer = ""
+            state.rename_target = None
+        elif key in ("\r", "\n"):
+            # Apply rename
+            _apply_rename(state, profile)
+            state.mode = SidebarMode.PROJECT_LIST
+            state.rename_buffer = ""
+            state.rename_target = None
+        elif key in ("\x7f", "\x08", readchar.key.BACKSPACE):
+            # Backspace — remove last character
+            state.rename_buffer = state.rename_buffer[:-1]
+        elif len(key) == 1 and key.isprintable():
+            # Printable character — append to buffer
+            state.rename_buffer += key
 
     elif state.mode == SidebarMode.PROJECT_MENU:
         if key in ("j", readchar.key.DOWN):
@@ -700,31 +845,61 @@ def _prune_dead_windows(
     for wname in dead:
         del state.active_windows[wname]
         state.session_labels.pop(wname, None)
+        state.manual_labels.discard(wname)
 
 
-def _resolve_session_labels(state: SidebarState, profile: Profile) -> None:
-    """Lazily resolve display labels for active windows from JSONL content.
+def _resolve_session_labels(
+    state: SidebarState,
+    profile: Profile,
+    poller: StatusPoller | None = None,
+) -> None:
+    """Resolve display labels for active windows from JSONL content.
 
-    For each window in active_windows that has no label yet, extracts the
-    first real user message from the corresponding Claude Code JSONL file
-    and stores it in state.session_labels. Already-resolved windows are
-    skipped (cache hit).
+    For each window in active_windows, extracts the last real user message
+    from the corresponding Claude Code JSONL file and stores it in
+    state.session_labels. Re-resolves every poll cycle so labels stay
+    current as the conversation progresses.
+
+    Uses the poller's PID cache to find the exact JSONL file per window
+    (via psutil open_files). Falls back to session_id_prefix matching
+    or most-recent-file when PID lookup fails.
 
     Called every 2 seconds from the poll cycle (run_sidebar).
     """
+    import psutil  # noqa: PLC0415
+
     for window_name, project_name in state.active_windows.items():
-        # Skip already-resolved labels (lazy cache)
-        if window_name in state.session_labels:
+        # Skip windows that have a manually set label — don't overwrite user intent
+        if window_name in state.manual_labels:
             continue
         # Find the matching project to get its absolute path
         proj = next((p for p in profile.projects if p.name == project_name), None)
         if proj is None:
             continue
         abs_path = Path(profile.root) / proj.path
-        # Parse suffix from window name: "{project_name}:{suffix}"
-        parts = window_name.split(":", 1)
-        suffix = parts[1] if len(parts) == 2 else None
-        label = get_session_topic(str(abs_path), session_id_prefix=suffix)
+
+        # Try to find the JSONL via Claude PID's open files
+        jsonl_session_id: str | None = None
+        if poller is not None:
+            claude_pid = poller._pid_cache.get(window_name)
+            if claude_pid is not None:
+                try:
+                    proc = psutil.Process(claude_pid)
+                    for f in proc.open_files():
+                        if f.path.endswith(".jsonl"):
+                            jsonl_session_id = Path(f.path).stem
+                            break
+                except (psutil.NoSuchProcess, psutil.AccessDenied):
+                    pass
+
+        # Use the JSONL session ID if found, otherwise fall back to window suffix
+        if jsonl_session_id:
+            prefix = jsonl_session_id
+        else:
+            parts = window_name.split(":", 1)
+            prefix = parts[1] if len(parts) == 2 else None
+
+        label = get_session_topic(str(abs_path), session_id_prefix=prefix)
         if label is not None:
             state.session_labels[window_name] = label
 
@@ -846,7 +1021,7 @@ def run_sidebar(profile: Profile) -> None:
                     elif key == "\r":
                         key = "\r"
 
-                    if key == "q":
+                    if key == "q" and state.mode != SidebarMode.RENAME_INPUT:
                         # D-13: exit the Live context; tmux session and agents keep running
                         break
                     handle_key(key, state, profile, tmux_session)
@@ -855,7 +1030,7 @@ def run_sidebar(profile: Profile) -> None:
                 now = time.monotonic()
                 if now - last_poll >= POLL_INTERVAL:
                     state.agent_statuses = poller.poll(state.active_windows, tmux_session)
-                    _resolve_session_labels(state, profile)
+                    _resolve_session_labels(state, profile, poller)
                     last_poll = now
 
                 live.update(render_sidebar(profile, state))
