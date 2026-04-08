@@ -200,37 +200,6 @@ def _get_project_sessions(
 # ---------------------------------------------------------------------------
 
 
-def _get_project_badge(
-    project_name: str,
-    active_windows: dict[str, str],
-    agent_statuses: dict[str, AgentStatus],
-) -> str:
-    """Return a Rich markup status badge for the project based on its sessions' statuses.
-
-    Priority: WORKING > IDLE > ERRORED. Returns "" if no sessions or all OFFLINE.
-    """
-    # Collect statuses for sessions belonging to this project
-    statuses = [
-        agent_statuses.get(wname, AgentStatus.OFFLINE)
-        for wname, pname in active_windows.items()
-        if pname == project_name
-    ]
-    if not statuses:
-        return ""
-
-    # Determine dominant status: WORKING > IDLE > ERRORED > OFFLINE
-    has_working = any(s == AgentStatus.WORKING for s in statuses)
-    has_idle = any(s == AgentStatus.IDLE for s in statuses)
-    has_errored = any(s == AgentStatus.ERRORED for s in statuses)
-
-    if has_working:
-        return BADGE[AgentStatus.WORKING]
-    elif has_idle:
-        return BADGE[AgentStatus.IDLE]
-    elif has_errored:
-        return BADGE[AgentStatus.ERRORED]
-    return ""
-
 
 def _build_status_summary(agent_statuses: dict[str, AgentStatus]) -> str:
     """Build compact status count string: '  (3: 2● 1○)' per D-07.
@@ -633,17 +602,15 @@ def _render_rename_input(
             and state.rename_target.startswith("project:")
             and state.project_index == proj_idx
         )
-        proj_badge = _get_project_badge(proj.name, state.active_windows, state.agent_statuses)
-        badge_suffix = f" {proj_badge}" if proj_badge else ""
         if is_rename_target:
             label = f"[bold]> \\[renaming: {state.rename_buffer}|][/bold]"
         else:
             display_name = marquee_text(proj.name, state.marquee_tick)
             is_selected = state.project_index == proj_idx
             if is_selected:
-                label = f"[bold]> {display_name}[/bold]{badge_suffix}"
+                label = f"[bold]> {display_name}[/bold]"
             else:
-                label = f"[bold]  {display_name}[/bold]{badge_suffix}"
+                label = f"[bold]  {display_name}[/bold]"
         node = tree.add(label)
         project_nodes[proj_idx] = node
 
@@ -722,14 +689,12 @@ def _render_project_list(
             state.nav_level == 1 and state.project_index == proj_idx
         )
         display_name = marquee_text(proj.name, state.marquee_tick)
-        proj_badge = _get_project_badge(proj.name, state.active_windows, state.agent_statuses)
-        badge_suffix = f" {proj_badge}" if proj_badge else ""
         hint_letter = hint_by_pos.get((proj_idx, -1), "")
         hint_suffix = f" [bold cyan]{hint_letter}[/bold cyan]" if hint_letter else ""
         if is_selected:
-            label = f"[bold]> {display_name}[/bold]{badge_suffix}{hint_suffix}"
+            label = f"[bold]> {display_name}[/bold]{hint_suffix}"
         else:
-            label = f"[bold]  {display_name}[/bold]{badge_suffix}{hint_suffix}"
+            label = f"[bold]  {display_name}[/bold]{hint_suffix}"
         node = tree.add(label)
         project_nodes[proj_idx] = node
 
@@ -804,10 +769,8 @@ def _render_project_menu(
     for i, proj in enumerate(profile.projects):
         display_name = marquee_text(proj.name, state.marquee_tick)
         is_selected = state.project_index == i
-        proj_badge = _get_project_badge(proj.name, state.active_windows, state.agent_statuses)
-        badge_suffix = f" {proj_badge}" if proj_badge else ""
         if is_selected:
-            label = f"[bold]> {display_name}[/bold]{badge_suffix}"
+            label = f"[bold]> {display_name}[/bold]"
             proj_node = tree.add(label)
             for mi, menu_label in enumerate(menu_items):
                 if mi == state.menu_index:
@@ -815,7 +778,7 @@ def _render_project_menu(
                 else:
                     proj_node.add(f"[dim]  {menu_label}[/dim]")
         else:
-            tree.add(f"[bold]  {display_name}[/bold]{badge_suffix}")
+            tree.add(f"[bold]  {display_name}[/bold]")
 
 
 def _render_resume_list(
@@ -827,10 +790,8 @@ def _render_resume_list(
     for i, proj in enumerate(profile.projects):
         display_name = marquee_text(proj.name, state.marquee_tick)
         is_selected = state.project_index == i
-        proj_badge = _get_project_badge(proj.name, state.active_windows, state.agent_statuses)
-        badge_suffix = f" {proj_badge}" if proj_badge else ""
         if is_selected:
-            label = f"[bold]> {display_name}[/bold]{badge_suffix}"
+            label = f"[bold]> {display_name}[/bold]"
             proj_node = tree.add(label)
             sessions = state.sessions.get(proj.name, [])
             if not sessions:
@@ -842,7 +803,7 @@ def _render_resume_list(
                     entry = _format_resume_entry(info, is_sess_selected)
                     proj_node.add(entry)
         else:
-            tree.add(f"[bold]  {display_name}[/bold]{badge_suffix}")
+            tree.add(f"[bold]  {display_name}[/bold]")
 
 
 def _scan_directories(path: Path, profile: Profile) -> list[str]:
