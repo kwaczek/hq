@@ -15,6 +15,7 @@ from hq.sidebar import (
     SidebarMode,
     SidebarState,
     _apply_rename,
+    _build_flat_items_multi,
     _build_status_summary,
     _prune_dead_windows,
     _render_rename_input,
@@ -1543,3 +1544,239 @@ class TestNKeyAiNaming:
             _resolve_session_labels(state, profile, poller=None)
 
         assert state.session_labels.get("myproject:abc123") == "fix auth bug"
+
+
+# ---------------------------------------------------------------------------
+# Multi-profile sidebar
+# ---------------------------------------------------------------------------
+
+
+def _render_multi_to_str(profiles: list[Profile], state: SidebarState) -> str:
+    """Render multi-profile sidebar to a string for testing."""
+    console = Console(
+        file=io.StringIO(),
+        width=80,
+        force_terminal=True,
+        no_color=False,
+        highlight=False,
+    )
+    renderable = render_sidebar(profiles[0], state)
+    console.print(renderable)
+    return console.file.getvalue()  # type: ignore[attr-defined]
+
+
+def test_build_flat_items_multi_two_profiles() -> None:
+    """_build_flat_items_multi produces correct flat list for two profiles with projects."""
+    prof_a = _make_profile(name="PROF_A", color="blue", projects=[
+        {"name": "proj-a1", "path": "proj-a1"},
+        {"name": "proj-a2", "path": "proj-a2"},
+    ])
+    prof_b = _make_profile(name="PROF_B", color="green", projects=[
+        {"name": "proj-b1", "path": "proj-b1"},
+        {"name": "proj-b2", "path": "proj-b2"},
+    ])
+    flat = _build_flat_items_multi([prof_a, prof_b], {})
+    assert flat[0] == ("profile_header", 0)
+    assert flat[1] == ("project", (0, 0))
+    assert flat[2] == ("project", (0, 1))
+    assert flat[3] == ("add_project", 0)
+    assert flat[4] == ("profile_header", 1)
+    assert flat[5] == ("project", (1, 0))
+    assert flat[6] == ("project", (1, 1))
+    assert flat[7] == ("add_project", 1)
+    assert len(flat) == 8
+
+
+def test_build_flat_items_multi_with_sessions() -> None:
+    """Sessions in multi-mode use profile-prefixed keys and appear after their project."""
+    prof_a = _make_profile(name="PROF_A", color="blue", projects=[
+        {"name": "myproj", "path": "myproj"},
+    ])
+    prof_b = _make_profile(name="PROF_B", color="green", projects=[
+        {"name": "other", "path": "other"},
+    ])
+    active_windows = {"PROF_A/myproj:abc": "myproj"}
+    flat = _build_flat_items_multi([prof_a, prof_b], active_windows)
+    # Profile A: header, project, session, add_project
+    assert flat[0] == ("profile_header", 0)
+    assert flat[1] == ("project", (0, 0))
+    assert flat[2] == ("session", (0, "PROF_A/myproj:abc"))
+    assert flat[3] == ("add_project", 0)
+    # Profile B: header, project, add_project
+    assert flat[4] == ("profile_header", 1)
+    assert flat[5] == ("project", (1, 0))
+    assert flat[6] == ("add_project", 1)
+
+
+def test_build_flat_items_multi_empty_profile() -> None:
+    """A profile with no projects still gets header + add_project rows."""
+    prof_a = _make_profile(name="PROF_A", color="blue", projects=[
+        {"name": "proj-a1", "path": "proj-a1"},
+    ])
+    prof_b = _make_profile(name="PROF_B", color="green", projects=[])
+    flat = _build_flat_items_multi([prof_a, prof_b], {})
+    # Profile A: header, project, add_project
+    assert flat[0] == ("profile_header", 0)
+    assert flat[1] == ("project", (0, 0))
+    assert flat[2] == ("add_project", 0)
+    # Profile B: header, add_project (no projects but still present)
+    assert flat[3] == ("profile_header", 1)
+    assert flat[4] == ("add_project", 1)
+    assert len(flat) == 5
+
+
+def test_render_multi_profile_shows_both_headers() -> None:
+    """Multi-mode rendering shows both profile names as header nodes."""
+    prof_a = _make_profile(name="PROF_A", color="blue", projects=[
+        {"name": "proj-a1", "path": "proj-a1"},
+    ])
+    prof_b = _make_profile(name="PROF_B", color="green", projects=[
+        {"name": "proj-b1", "path": "proj-b1"},
+    ])
+    state = SidebarState(
+        multi_mode=True,
+        profiles=[prof_a, prof_b],
+        project_index=0,
+    )
+    output = _render_multi_to_str([prof_a, prof_b], state)
+    assert "PROF_A" in output, f"Expected 'PROF_A' in output:\n{output}"
+    assert "PROF_B" in output, f"Expected 'PROF_B' in output:\n{output}"
+    assert "HQ" in output, f"Expected 'HQ' root label in output:\n{output}"
+
+
+def test_render_multi_profile_cursor_on_second_profile_project() -> None:
+    """Cursor marker '>' appears on the correct project in the second profile."""
+    prof_a = _make_profile(name="PROF_A", color="blue", projects=[
+        {"name": "proj-a1", "path": "proj-a1"},
+    ])
+    prof_b = _make_profile(name="PROF_B", color="green", projects=[
+        {"name": "proj-b1", "path": "proj-b1"},
+    ])
+    # Flat list: 0=header_A, 1=project(0,0), 2=add_A, 3=header_B, 4=project(1,0), 5=add_B
+    # project_index=4 should select proj-b1
+    state = SidebarState(
+        multi_mode=True,
+        profiles=[prof_a, prof_b],
+        project_index=4,
+    )
+    output = _render_multi_to_str([prof_a, prof_b], state)
+    assert "> proj-b1" in output, f"Expected '> proj-b1' cursor in output:\n{output}"
+
+
+def test_handle_key_multi_navigate_across_profiles() -> None:
+    """j key navigates through profile headers, projects, and add_project rows."""
+    prof_a = _make_profile(name="PROF_A", color="blue", projects=[
+        {"name": "proj-a1", "path": "proj-a1"},
+    ])
+    prof_b = _make_profile(name="PROF_B", color="green", projects=[
+        {"name": "proj-b1", "path": "proj-b1"},
+    ])
+    state = SidebarState(
+        multi_mode=True,
+        profiles=[prof_a, prof_b],
+        project_index=0,  # starts at profile_header(0)
+    )
+    # Flat: 0=header_A, 1=project(0,0), 2=add(0), 3=header_B, 4=project(1,0), 5=add(1)
+    # Press j 4 times to reach project(1,0) at index 4
+    for _ in range(4):
+        state = handle_key("j", state, prof_a)
+    assert state.project_index == 4, f"Expected index 4, got {state.project_index}"
+    # One more j to reach add_project(1) at index 5
+    state = handle_key("j", state, prof_a)
+    assert state.project_index == 5, f"Expected index 5, got {state.project_index}"
+    # j at end stays clamped
+    state = handle_key("j", state, prof_a)
+    assert state.project_index == 5, f"Expected clamped at 5, got {state.project_index}"
+
+
+def test_handle_key_multi_enter_on_project_sets_active_profile() -> None:
+    """Enter on profile 1's project sets active_profile_index and transitions to PROJECT_MENU."""
+    prof_a = _make_profile(name="PROF_A", color="blue", projects=[
+        {"name": "proj-a1", "path": "proj-a1"},
+    ])
+    prof_b = _make_profile(name="PROF_B", color="green", projects=[
+        {"name": "proj-b1", "path": "proj-b1"},
+    ])
+    # Flat index 4 = ("project", (1, 0)) which is prof_b's first project
+    state = SidebarState(
+        multi_mode=True,
+        profiles=[prof_a, prof_b],
+        project_index=4,
+    )
+    result = handle_key("\r", state, prof_a)
+    assert result.active_profile_index == 1, (
+        f"Expected active_profile_index=1, got {result.active_profile_index}"
+    )
+    assert result.mode == SidebarMode.PROJECT_MENU, (
+        f"Expected PROJECT_MENU, got {result.mode}"
+    )
+
+
+def test_handle_key_multi_profile_header_skips_on_enter() -> None:
+    """Enter on a profile_header item is a no-op (headers are not actionable)."""
+    prof_a = _make_profile(name="PROF_A", color="blue", projects=[
+        {"name": "proj-a1", "path": "proj-a1"},
+    ])
+    state = SidebarState(
+        multi_mode=True,
+        profiles=[prof_a],
+        project_index=0,  # profile_header(0)
+    )
+    result = handle_key("\r", state, prof_a)
+    assert result.mode == SidebarMode.PROJECT_LIST, (
+        f"Expected no mode change on header Enter, got {result.mode}"
+    )
+    assert result.project_index == 0, "project_index should not change"
+
+
+def test_multi_mode_no_cross_profile_footer() -> None:
+    """Multi-mode rendering does NOT include the cross-profile footer content."""
+    from unittest.mock import patch
+
+    prof_a = _make_profile(name="PROF_A", color="blue", projects=[
+        {"name": "proj-a1", "path": "proj-a1"},
+    ])
+    prof_b = _make_profile(name="PROF_B", color="green", projects=[
+        {"name": "proj-b1", "path": "proj-b1"},
+    ])
+    state = SidebarState(
+        multi_mode=True,
+        profiles=[prof_a, prof_b],
+        project_index=0,
+    )
+    # Mock get_other_profile_summaries to return data (it should be ignored in multi-mode)
+    mock_data = [{"name": "OTHER", "counts": {AgentStatus.WORKING: 2, AgentStatus.IDLE: 0, AgentStatus.ERRORED: 0, AgentStatus.OFFLINE: 0}}]
+    with patch("hq.sidebar.get_other_profile_summaries", return_value=mock_data):
+        output = _render_multi_to_str([prof_a, prof_b], state)
+    # The cross-profile footer content (OTHER profile with agent counts) should NOT appear
+    # because multi-mode shows all profiles in the main tree — no need for a separate footer
+    assert "OTHER" not in output, (
+        f"Cross-profile footer content should not appear in multi-mode:\n{output}"
+    )
+    assert "agents" not in output, (
+        f"Cross-profile agent count should not appear in multi-mode:\n{output}"
+    )
+
+
+def test_active_windows_prefix_no_collision() -> None:
+    """Two profiles with identically-named projects are distinguished by prefix in active_windows."""
+    prof_a = _make_profile(name="PROF_A", color="blue", projects=[
+        {"name": "shared-name", "path": "shared-name"},
+    ])
+    prof_b = _make_profile(name="PROF_B", color="green", projects=[
+        {"name": "shared-name", "path": "shared-name"},
+    ])
+    active_windows = {
+        "PROF_A/shared-name:abc": "shared-name",
+        "PROF_B/shared-name:def": "shared-name",
+    }
+    flat = _build_flat_items_multi([prof_a, prof_b], active_windows)
+
+    # Collect session items per profile
+    prof_a_sessions = [v for t, v in flat if t == "session" and v[0] == 0]  # type: ignore[index]
+    prof_b_sessions = [v for t, v in flat if t == "session" and v[0] == 1]  # type: ignore[index]
+
+    assert len(prof_a_sessions) == 1, f"Expected 1 session for PROF_A, got {len(prof_a_sessions)}"
+    assert len(prof_b_sessions) == 1, f"Expected 1 session for PROF_B, got {len(prof_b_sessions)}"
+    assert prof_a_sessions[0][1] == "PROF_A/shared-name:abc"  # type: ignore[index]
+    assert prof_b_sessions[0][1] == "PROF_B/shared-name:def"  # type: ignore[index]
