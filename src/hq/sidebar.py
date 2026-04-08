@@ -67,6 +67,11 @@ class SidebarState:
     rename_buffer: str = ""                # text being typed during rename
     rename_target: str | None = None       # "session:{window_name}" or "project:{flat_index}"
     manual_labels: set[str] = field(default_factory=set)  # window names with manually set labels
+    # Multi-profile mode fields
+    profiles: list[Profile] = field(default_factory=list)  # all profiles (multi-mode)
+    active_profile_index: int = 0  # which profile the current selection belongs to
+    multi_mode: bool = False       # True when showing all profiles in one sidebar
+    tmux_sessions: dict[str, object] = field(default_factory=dict)  # profile_name -> libtmux Session
 
 
 # ---------------------------------------------------------------------------
@@ -92,6 +97,32 @@ def _build_flat_items(
             if pname == proj.name:
                 items.append(("session", wname))
     items.append(("add_project", -1))
+    return items
+
+
+def _build_flat_items_multi(
+    profiles: list[Profile],
+    active_windows: dict[str, str],
+) -> list[tuple[str, int | str | tuple]]:
+    """Build a flat list of selectable items across ALL profiles for multi-profile mode.
+
+    Each item is a tuple of (type, value):
+      ("profile_header", profile_index)           — profile header row
+      ("project", (profile_index, project_index)) — a project row
+      ("session", (profile_index, window_key))    — a session node (window_key includes profile prefix)
+      ("add_project", profile_index)              — [+] Add project for this profile
+    """
+    items: list[tuple[str, int | str | tuple]] = []
+    for pi, prof in enumerate(profiles):
+        items.append(("profile_header", pi))
+        prefix = f"{prof.name}/"
+        for proj_idx, proj in enumerate(prof.projects):
+            items.append(("project", (pi, proj_idx)))
+            # Find sessions for this project under this profile's prefix
+            for wkey, pname in active_windows.items():
+                if wkey.startswith(prefix) and pname == proj.name:
+                    items.append(("session", (pi, wkey)))
+        items.append(("add_project", pi))
     return items
 
 
@@ -133,11 +164,18 @@ def render_sidebar(profile: Profile, state: SidebarState | int) -> RenderableTyp
 
     ``state`` can be a SidebarState (new API) or an int (legacy compat — treated as
     SidebarState(project_index=state) in PROJECT_LIST mode).
+
+    In multi-mode (state.multi_mode is True), renders all profiles in a single tree
+    with colored header nodes. The cross-profile footer is skipped since all profiles
+    are visible in the main tree.
     """
     if isinstance(state, int):
         _state = SidebarState(project_index=state)
     else:
         _state = state
+
+    if _state.multi_mode:
+        return _render_multi_mode(profile, _state)
 
     rc = rich_color(profile.color)
 
@@ -227,6 +265,209 @@ def render_sidebar(profile: Profile, state: SidebarState | int) -> RenderableTyp
         )
 
     return layout
+
+
+# ---------------------------------------------------------------------------
+# Multi-profile rendering helpers
+# ---------------------------------------------------------------------------
+
+
+def _render_multi_mode(profile: Profile, state: SidebarState) -> RenderableType:
+    """Render multi-profile mode: all profiles in a single tree with colored headers."""
+    tree = Tree("[bold]HQ[/bold]")
+    flat = _build_flat_items_multi(state.profiles, state.active_windows)
+
+    if state.mode == SidebarMode.ADD_PROJECT:
+        active_prof = state.profiles[state.active_profile_index] if state.profiles else profile
+        _render_add_project(tree, active_prof, state)
+    elif state.mode == SidebarMode.PROJECT_MENU:
+        _render_multi_profile_list_with_menu(tree, state, flat)
+    elif state.mode == SidebarMode.RESUME_LIST:
+        _render_multi_profile_list_with_resume(tree, state, flat)
+    elif state.mode == SidebarMode.RENAME_INPUT:
+        active_prof = state.profiles[state.active_profile_index] if state.profiles else profile
+        _render_rename_input(tree, active_prof, state)
+    else:
+        _render_multi_profile_list(tree, state, flat)
+
+    footer = Text(
+        "j/k  navigate   Enter  select   r  rename   n  name   Esc  back   q  quit",
+        style="dim",
+    )
+    sidebar_panel = Panel(tree, border_style="dim")
+    layout = Layout()
+    layout.split_column(
+        Layout(sidebar_panel, name="tree", ratio=1),
+        Layout(footer, name="footer", size=1),
+    )
+    return layout
+
+
+def _profile_status_summary(state: SidebarState, profile_name: str) -> str:
+    """Build status summary for a single profile in multi-mode by filtering agent_statuses."""
+    prefix = f"{profile_name}/"
+    profile_statuses = {
+        k: v for k, v in state.agent_statuses.items() if k.startswith(prefix)
+    }
+    return _build_status_summary(profile_statuses)
+
+
+def _render_multi_profile_list(
+    tree: Tree,
+    state: SidebarState,
+    flat: list[tuple[str, int | str | tuple]],
+) -> None:
+    """Render PROJECT_LIST mode across all profiles with colored headers."""
+    profile_nodes: dict[int, object] = {}
+    project_nodes: dict[tuple[int, int], object] = {}
+
+    for flat_idx, (item_type, item_value) in enumerate(flat):
+        is_selected = state.project_index == flat_idx
+
+        if item_type == "profile_header":
+            pi = int(item_value)
+            prof = state.profiles[pi]
+            rc = rich_color(prof.color)
+            summary = _profile_status_summary(state, prof.name)
+            node = tree.add(f"[bold {rc}]● {prof.name}[/bold {rc}]{summary}")
+            profile_nodes[pi] = node
+
+        elif item_type == "project":
+            pi, proj_idx = item_value  # type: ignore[misc]
+            prof = state.profiles[pi]
+            proj = prof.projects[proj_idx]
+            label = f"[bold]> {proj.name}[/bold]" if is_selected else f"[bold]  {proj.name}[/bold]"
+            parent = profile_nodes.get(pi, tree)
+            node = parent.add(label)  # type: ignore[attr-defined]
+            project_nodes[(pi, proj_idx)] = node
+
+        elif item_type == "session":
+            pi, wkey = item_value  # type: ignore[misc]
+            prof = state.profiles[pi]
+            prefix = f"{prof.name}/"
+            display_wname = wkey[len(prefix):] if wkey.startswith(prefix) else wkey
+            pname = state.active_windows.get(wkey, "")
+            agent_status = state.agent_statuses.get(wkey, AgentStatus.OFFLINE)
+            badge = BADGE[agent_status]
+            display_label = state.session_labels.get(wkey)
+            if display_label is not None:
+                node_text = f"{pname}: {display_label}"
+            else:
+                node_text = display_wname
+            if is_selected:
+                session_label = f"[bold]{badge} {node_text}[/bold]"
+            else:
+                session_label = f"{badge} {node_text}"
+            # Find parent project node
+            proj_parent = None
+            for (ppi, pidx), pnode in project_nodes.items():
+                if ppi == pi:
+                    ppname = state.profiles[ppi].projects[pidx].name
+                    if ppname == pname:
+                        proj_parent = pnode
+                        break
+            if proj_parent is not None:
+                proj_parent.add(session_label)  # type: ignore[attr-defined]
+            else:
+                parent = profile_nodes.get(pi, tree)
+                parent.add(session_label)  # type: ignore[attr-defined]
+
+        elif item_type == "add_project":
+            pi = int(item_value)
+            parent = profile_nodes.get(pi, tree)
+            if is_selected:
+                parent.add("[bold]> [+] Add project[/bold]")  # type: ignore[attr-defined]
+            else:
+                parent.add("[dim]  [+] Add project[/dim]")  # type: ignore[attr-defined]
+
+
+def _render_multi_profile_list_with_menu(
+    tree: Tree,
+    state: SidebarState,
+    flat: list[tuple[str, int | str | tuple]],
+) -> None:
+    """Render multi-profile tree with PROJECT_MENU inline on the active profile's selected project."""
+    menu_items = ["New session", "Resume session"]
+    active_pi = state.active_profile_index
+
+    profile_nodes: dict[int, object] = {}
+
+    for flat_idx, (item_type, item_value) in enumerate(flat):
+        if item_type == "profile_header":
+            pi = int(item_value)
+            prof = state.profiles[pi]
+            rc = rich_color(prof.color)
+            summary = _profile_status_summary(state, prof.name)
+            node = tree.add(f"[bold {rc}]● {prof.name}[/bold {rc}]{summary}")
+            profile_nodes[pi] = node
+
+        elif item_type == "project":
+            pi, proj_idx = item_value  # type: ignore[misc]
+            prof = state.profiles[pi]
+            proj = prof.projects[proj_idx]
+            parent = profile_nodes.get(pi, tree)
+
+            if pi == active_pi and proj_idx == state.project_index:
+                label = f"[bold]> {proj.name}[/bold]"
+                proj_node = parent.add(label)  # type: ignore[attr-defined]
+                for mi, menu_label in enumerate(menu_items):
+                    if mi == state.menu_index:
+                        proj_node.add(f"[bold]> {menu_label}[/bold]")
+                    else:
+                        proj_node.add(f"[dim]  {menu_label}[/dim]")
+            else:
+                parent.add(f"[bold]  {proj.name}[/bold]")  # type: ignore[attr-defined]
+
+        elif item_type == "add_project":
+            pi = int(item_value)
+            parent = profile_nodes.get(pi, tree)
+            parent.add("[dim]  [+] Add project[/dim]")  # type: ignore[attr-defined]
+
+
+def _render_multi_profile_list_with_resume(
+    tree: Tree,
+    state: SidebarState,
+    flat: list[tuple[str, int | str | tuple]],
+) -> None:
+    """Render multi-profile tree with RESUME_LIST inline on the active profile's selected project."""
+    active_pi = state.active_profile_index
+
+    profile_nodes: dict[int, object] = {}
+
+    for flat_idx, (item_type, item_value) in enumerate(flat):
+        if item_type == "profile_header":
+            pi = int(item_value)
+            prof = state.profiles[pi]
+            rc = rich_color(prof.color)
+            summary = _profile_status_summary(state, prof.name)
+            node = tree.add(f"[bold {rc}]● {prof.name}[/bold {rc}]{summary}")
+            profile_nodes[pi] = node
+
+        elif item_type == "project":
+            pi, proj_idx = item_value  # type: ignore[misc]
+            prof = state.profiles[pi]
+            proj = prof.projects[proj_idx]
+            parent = profile_nodes.get(pi, tree)
+
+            if pi == active_pi and proj_idx == state.project_index:
+                label = f"[bold]> {proj.name}[/bold]"
+                proj_node = parent.add(label)  # type: ignore[attr-defined]
+                sessions = state.sessions.get(proj.name, [])
+                if not sessions:
+                    proj_node.add("[dim](no sessions)[/dim]")
+                    proj_node.add("[dim]Press Esc to go back[/dim]")
+                else:
+                    for si, info in enumerate(sessions):
+                        is_sess_selected = si == state.resume_index
+                        entry = _format_resume_entry(info, is_sess_selected)
+                        proj_node.add(entry)
+            else:
+                parent.add(f"[bold]  {proj.name}[/bold]")  # type: ignore[attr-defined]
+
+        elif item_type == "add_project":
+            pi = int(item_value)
+            parent = profile_nodes.get(pi, tree)
+            parent.add("[dim]  [+] Add project[/dim]")  # type: ignore[attr-defined]
 
 
 def _render_rename_input(
@@ -542,7 +783,14 @@ def handle_key(
     ``tmux_session`` is a libtmux.Session object (optional; None in tests).
     Side effects (tmux window creation, window.select()) are only executed
     when tmux_session is provided.
+
+    In multi-mode (state.multi_mode is True), uses _build_flat_items_multi and
+    handles profile-indexed tuples. The ``profile`` arg is used as fallback;
+    the active profile is resolved from ``state.profiles[state.active_profile_index]``.
     """
+    if state.multi_mode:
+        return _handle_key_multi(key, state, profile, tmux_session)
+
     flat = _build_flat_items(profile, state.active_windows)
 
     if state.mode == SidebarMode.PROJECT_LIST:
@@ -627,6 +875,7 @@ def handle_key(
                                 if all_files:
                                     jsonl_path = all_files[0]
                             if jsonl_path is not None:
+                                state.manual_labels.discard(wname)  # allow AI to overwrite
                                 state.session_labels[wname] = "naming..."
                                 request_ai_name(wname, jsonl_path)
 
@@ -790,6 +1039,305 @@ def handle_key(
                 state.browser_index = 0
 
     return state
+
+
+def _handle_key_multi(
+    key: str,
+    state: SidebarState,
+    profile: Profile,
+    tmux_session: object | None = None,
+) -> SidebarState:
+    """Handle keypresses in multi-profile mode.
+
+    Uses _build_flat_items_multi and resolves the active profile from
+    state.profiles[state.active_profile_index] for menu/resume/add modes.
+    """
+    import subprocess  # noqa: PLC0415
+
+    flat = _build_flat_items_multi(state.profiles, state.active_windows)
+
+    def _get_active_profile() -> Profile:
+        if state.active_profile_index < len(state.profiles):
+            return state.profiles[state.active_profile_index]
+        return profile
+
+    def _get_tmux_session_for_profile(prof: Profile) -> object | None:
+        return state.tmux_sessions.get(prof.name)
+
+    if state.mode == SidebarMode.PROJECT_LIST:
+        if key in ("j", readchar.key.DOWN):
+            max_idx = max(0, len(flat) - 1)
+            state.project_index = min(state.project_index + 1, max_idx)
+
+        elif key in ("k", readchar.key.UP):
+            state.project_index = max(state.project_index - 1, 0)
+
+        elif key in ("\r", "\n"):
+            if state.project_index < len(flat):
+                item_type, item_value = flat[state.project_index]
+                if item_type == "profile_header":
+                    # Profile headers are not actionable — no-op
+                    pass
+                elif item_type == "project":
+                    pi, proj_idx = item_value  # type: ignore[misc]
+                    state.active_profile_index = pi
+                    state.project_index = proj_idx
+                    state.mode = SidebarMode.PROJECT_MENU
+                    state.menu_index = 0
+                    # Switch tmux client to this profile's session
+                    prof = state.profiles[pi]
+                    subprocess.run(
+                        ["tmux", "switch-client", "-t", f"hq-{prof.name}"],
+                        check=False,
+                        capture_output=True,
+                    )
+                elif item_type == "session":
+                    pi, wkey = item_value  # type: ignore[misc]
+                    prof = state.profiles[pi]
+                    prefix = f"{prof.name}/"
+                    real_wname = wkey[len(prefix):] if wkey.startswith(prefix) else wkey
+                    # Switch tmux client to this profile's session
+                    subprocess.run(
+                        ["tmux", "switch-client", "-t", f"hq-{prof.name}"],
+                        check=False,
+                        capture_output=True,
+                    )
+                    # Select the window in that session
+                    ts = _get_tmux_session_for_profile(prof)
+                    if ts is not None:
+                        try:
+                            wins = ts.windows.filter(window_name=real_wname)  # type: ignore[attr-defined]
+                            for win in wins:
+                                win.select()
+                                break
+                        except Exception:
+                            pass
+                elif item_type == "add_project":
+                    pi = int(item_value)
+                    state.active_profile_index = pi
+                    prof = state.profiles[pi]
+                    root_path = Path(prof.root).expanduser().resolve()
+                    state.mode = SidebarMode.ADD_PROJECT
+                    state.browser_path = root_path
+                    state.browser_entries = _scan_directories(root_path, prof)
+                    state.browser_index = 0
+
+        elif key == "r":
+            if state.project_index < len(flat):
+                item_type, item_value = flat[state.project_index]
+                if item_type == "session":
+                    pi, wkey = item_value  # type: ignore[misc]
+                    state.active_profile_index = pi
+                    state.rename_target = f"session:{wkey}"
+                    state.rename_buffer = state.session_labels.get(wkey, wkey)
+                    state.mode = SidebarMode.RENAME_INPUT
+                elif item_type == "project":
+                    pi, proj_idx = item_value  # type: ignore[misc]
+                    state.active_profile_index = pi
+                    state.rename_target = f"project:{proj_idx}"
+                    state.rename_buffer = state.profiles[pi].projects[proj_idx].name
+                    state.mode = SidebarMode.RENAME_INPUT
+
+        elif key == "n":
+            if state.project_index < len(flat):
+                item_type, item_value = flat[state.project_index]
+                if item_type == "session":
+                    pi, wkey = item_value  # type: ignore[misc]
+                    prof = state.profiles[pi]
+                    prefix = f"{prof.name}/"
+                    pname = state.active_windows.get(wkey)
+                    if pname:
+                        proj = next((p for p in prof.projects if p.name == pname), None)
+                        if proj:
+                            abs_path = Path(prof.root) / proj.path
+                            claude_dir = project_claude_dir(str(abs_path))
+                            # Strip profile prefix for session ID matching
+                            bare_wname = wkey[len(prefix):] if wkey.startswith(prefix) else wkey
+                            parts = bare_wname.split(":", 1)
+                            sid_prefix = parts[1] if len(parts) == 2 else None
+                            jsonl_path = None
+                            if sid_prefix and claude_dir.exists():
+                                matches = sorted(
+                                    claude_dir.glob(f"{sid_prefix}*.jsonl"),
+                                    key=lambda p: p.stat().st_mtime,
+                                    reverse=True,
+                                )
+                                if matches:
+                                    jsonl_path = matches[0]
+                            if jsonl_path is None and claude_dir.exists():
+                                all_files = sorted(
+                                    claude_dir.glob("*.jsonl"),
+                                    key=lambda p: p.stat().st_mtime,
+                                    reverse=True,
+                                )
+                                if all_files:
+                                    jsonl_path = all_files[0]
+                            if jsonl_path is not None:
+                                state.manual_labels.discard(wkey)
+                                state.session_labels[wkey] = "naming..."
+                                request_ai_name(wkey, jsonl_path)
+
+    elif state.mode == SidebarMode.RENAME_INPUT:
+        active_prof = _get_active_profile()
+        if key == readchar.key.ESC:
+            state.mode = SidebarMode.PROJECT_LIST
+            state.rename_buffer = ""
+            state.rename_target = None
+        elif key in ("\r", "\n"):
+            _apply_rename(state, active_prof)
+            state.mode = SidebarMode.PROJECT_LIST
+            state.rename_buffer = ""
+            state.rename_target = None
+        elif key in ("\x7f", "\x08", readchar.key.BACKSPACE):
+            state.rename_buffer = state.rename_buffer[:-1]
+        elif len(key) == 1 and key.isprintable():
+            state.rename_buffer += key
+
+    elif state.mode == SidebarMode.PROJECT_MENU:
+        active_prof = _get_active_profile()
+        if key in ("j", readchar.key.DOWN):
+            state.menu_index = min(state.menu_index + 1, 1)
+        elif key in ("k", readchar.key.UP):
+            state.menu_index = max(state.menu_index - 1, 0)
+        elif key == readchar.key.ESC:
+            state.mode = SidebarMode.PROJECT_LIST
+        elif key in ("\r", "\n"):
+            if state.project_index < len(active_prof.projects):
+                proj = active_prof.projects[state.project_index]
+                abs_path = Path(active_prof.root) / proj.path
+                ts = _get_tmux_session_for_profile(active_prof)
+                if state.menu_index == 0:
+                    _launch_new_session(state, proj, abs_path, ts, active_prof)
+                    # Prefix the new window key for multi-mode
+                    # _launch_new_session already added the bare key; we need to re-key it
+                    _rekey_new_window(state, active_prof)
+                    state.mode = SidebarMode.PROJECT_LIST
+                elif state.menu_index == 1:
+                    if proj.name not in state.sessions:
+                        state.sessions[proj.name] = list_sessions(str(abs_path))
+                    state.mode = SidebarMode.RESUME_LIST
+                    state.resume_index = 0
+
+    elif state.mode == SidebarMode.RESUME_LIST:
+        active_prof = _get_active_profile()
+        sessions: list[SessionInfo] = []
+        if state.project_index < len(active_prof.projects):
+            proj = active_prof.projects[state.project_index]
+            sessions = state.sessions.get(proj.name, [])
+
+        if key in ("j", readchar.key.DOWN):
+            max_sess = max(0, len(sessions) - 1)
+            state.resume_index = min(state.resume_index + 1, max_sess)
+        elif key in ("k", readchar.key.UP):
+            state.resume_index = max(state.resume_index - 1, 0)
+        elif key == readchar.key.ESC:
+            state.mode = SidebarMode.PROJECT_MENU
+        elif key in ("\r", "\n"):
+            if state.project_index < len(active_prof.projects) and sessions:
+                if state.resume_index < len(sessions):
+                    proj = active_prof.projects[state.project_index]
+                    abs_path = Path(active_prof.root) / proj.path
+                    info = sessions[state.resume_index]
+                    ts = _get_tmux_session_for_profile(active_prof)
+                    _launch_resume_session(state, proj, abs_path, info, ts, active_prof)
+                    _rekey_new_window(state, active_prof)
+                    state.mode = SidebarMode.PROJECT_LIST
+
+    elif state.mode == SidebarMode.ADD_PROJECT:
+        active_prof = _get_active_profile()
+        browser_path = state.browser_path
+        if browser_path is None:
+            return state
+
+        root_path = Path(active_prof.root).expanduser().resolve()
+        at_root = browser_path.resolve() == root_path
+        display_entries: list[str] = []
+        if not at_root:
+            display_entries.append("..")
+        display_entries.extend(state.browser_entries)
+        total_entries = len(display_entries)
+
+        if key in ("j", readchar.key.DOWN):
+            state.browser_index = min(state.browser_index + 1, max(0, total_entries - 1))
+        elif key in ("k", readchar.key.UP):
+            state.browser_index = max(state.browser_index - 1, 0)
+        elif key == readchar.key.ESC:
+            state.mode = SidebarMode.PROJECT_LIST
+            state.browser_path = None
+            state.browser_entries = []
+            state.browser_index = 0
+        elif key in ("\r", "\n"):
+            if total_entries > 0 and state.browser_index < total_entries:
+                selected_entry = display_entries[state.browser_index]
+                if selected_entry == "..":
+                    parent = browser_path.parent
+                    if parent != root_path.parent and browser_path != root_path:
+                        try:
+                            parent.relative_to(root_path)
+                            new_path = parent
+                        except ValueError:
+                            new_path = root_path
+                        state.browser_path = new_path
+                        state.browser_entries = _scan_directories(new_path, active_prof)
+                        state.browser_index = 0
+                    else:
+                        state.browser_path = root_path
+                        state.browser_entries = _scan_directories(root_path, active_prof)
+                        state.browser_index = 0
+                else:
+                    new_path = browser_path / selected_entry
+                    state.browser_path = new_path
+                    state.browser_entries = _scan_directories(new_path, active_prof)
+                    state.browser_index = 0
+        elif key == "a":
+            try:
+                relative_path = browser_path.relative_to(root_path)
+            except ValueError:
+                return state
+            rel_str = str(relative_path)
+            registered_paths = {proj.path for proj in active_prof.projects}
+            if rel_str not in registered_paths:
+                project_name = browser_path.name
+                new_project = Project(name=project_name, path=rel_str)
+                try:
+                    config = load_config()
+                    add_project(config, active_prof.name, new_project)
+                    save_config(config)
+                except Exception:
+                    pass
+                active_prof.projects.append(new_project)
+                state.mode = SidebarMode.PROJECT_LIST
+                state.browser_path = None
+                state.browser_entries = []
+                state.browser_index = 0
+
+    return state
+
+
+def _rekey_new_window(state: SidebarState, profile: Profile) -> None:
+    """Re-key the most recently added window in active_windows to include the profile prefix.
+
+    In multi-mode, _launch_new_session / _launch_resume_session add bare window names
+    to active_windows. This function finds any bare keys (without profile prefix) and
+    adds the prefix for multi-mode consistency.
+    """
+    prefix = f"{profile.name}/"
+    to_rekey: list[tuple[str, str]] = []
+    for wname, pname in list(state.active_windows.items()):
+        if not wname.startswith(prefix) and "/" not in wname:
+            to_rekey.append((wname, pname))
+    for old_key, pname in to_rekey:
+        new_key = f"{prefix}{old_key}"
+        del state.active_windows[old_key]
+        state.active_windows[new_key] = pname
+        # Migrate labels and statuses too
+        if old_key in state.session_labels:
+            state.session_labels[new_key] = state.session_labels.pop(old_key)
+        if old_key in state.agent_statuses:
+            state.agent_statuses[new_key] = state.agent_statuses.pop(old_key)
+        if old_key in state.manual_labels:
+            state.manual_labels.discard(old_key)
+            state.manual_labels.add(new_key)
 
 
 def _get_agent_command(profile: Profile) -> str:
@@ -985,8 +1533,11 @@ def _rebuild_active_windows(
 # ---------------------------------------------------------------------------
 
 
-def run_sidebar(profile: Profile) -> None:
+def run_sidebar(profile: Profile, *, all_profiles: list[Profile] | None = None) -> None:
     """Run the sidebar TUI keyboard navigation loop for the given profile.
+
+    When ``all_profiles`` is provided, runs in multi-profile mode: all profiles are
+    displayed in a single tree and the sidebar manages tmux sessions for each profile.
 
     Blocks until the user presses 'q' to quit. Uses alternate screen buffer
     via Live(screen=True) so the terminal is cleanly restored on exit.
@@ -995,28 +1546,54 @@ def run_sidebar(profile: Profile) -> None:
     """
     state = SidebarState()
 
+    if all_profiles is not None:
+        state.multi_mode = True
+        state.profiles = all_profiles
+
     # Connect to libtmux lazily (Pitfall 1: retry if tmux session not yet ready)
     tmux_session = None
     try:
         import libtmux  # noqa: PLC0415
 
         server = libtmux.Server()
-        session_name = f"hq-{profile.name}"
-        for _ in range(5):
-            try:
-                sessions = list(server.sessions.filter(session_name=session_name))
-                if sessions:
-                    tmux_session = sessions[0]
-                    break
-            except Exception:
-                pass
-            time.sleep(0.2)
+
+        if state.multi_mode:
+            # Multi-mode: connect to all profile tmux sessions
+            for prof in all_profiles:  # type: ignore[union-attr]
+                session_name = f"hq-{prof.name}"
+                for _ in range(5):
+                    try:
+                        sessions = list(server.sessions.filter(session_name=session_name))
+                        if sessions:
+                            state.tmux_sessions[prof.name] = sessions[0]
+                            break
+                    except Exception:
+                        pass
+                    time.sleep(0.2)
+        else:
+            # Single-mode: connect to one tmux session
+            session_name = f"hq-{profile.name}"
+            for _ in range(5):
+                try:
+                    sessions = list(server.sessions.filter(session_name=session_name))
+                    if sessions:
+                        tmux_session = sessions[0]
+                        break
+                except Exception:
+                    pass
+                time.sleep(0.2)
     except Exception:
         pass
 
     # Rebuild active windows from existing tmux windows (D-14 reattach)
-    if tmux_session is not None:
-        _rebuild_active_windows(state, profile, tmux_session)
+    if state.multi_mode:
+        for prof in all_profiles:  # type: ignore[union-attr]
+            ts = state.tmux_sessions.get(prof.name)
+            if ts is not None:
+                _rebuild_active_windows_multi(state, prof, ts)
+    else:
+        if tmux_session is not None:
+            _rebuild_active_windows(state, profile, tmux_session)
 
     # Initialize status poller (D-01)
     poller = StatusPoller()
@@ -1069,11 +1646,145 @@ def run_sidebar(profile: Profile) -> None:
                 # Poll event files every 2 seconds (D-01)
                 now = time.monotonic()
                 if now - last_poll >= POLL_INTERVAL:
-                    state.agent_statuses = poller.poll(state.active_windows, tmux_session)
-                    _resolve_session_labels(state, profile, poller)
+                    if state.multi_mode:
+                        _poll_multi_mode(state, all_profiles, poller)  # type: ignore[arg-type]
+                    else:
+                        state.agent_statuses = poller.poll(state.active_windows, tmux_session)
+                        _resolve_session_labels(state, profile, poller)
                     collect_ai_names(state)
                     last_poll = now
 
                 live.update(render_sidebar(profile, state))
     finally:
         termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
+
+
+def _rebuild_active_windows_multi(
+    state: SidebarState,
+    profile: Profile,
+    tmux_session: object,
+) -> None:
+    """Populate state.active_windows from existing tmux windows in multi-mode.
+
+    Same as _rebuild_active_windows but prefixes window keys with {PROFILE_NAME}/.
+    """
+    prefix = f"{profile.name}/"
+    project_names = {proj.name for proj in profile.projects}
+    try:
+        for win in tmux_session.windows:  # type: ignore[attr-defined]
+            wname: str = win.window_name or ""
+            if wname == "__hq_welcome__" or not wname:
+                continue
+            if wname.startswith("__hq_new__"):
+                pname = wname[len("__hq_new__"):]
+                if pname in project_names:
+                    state.active_windows[f"{prefix}{wname}"] = pname
+                continue
+            if ":" in wname:
+                pname = wname.split(":", 1)[0]
+                if pname in project_names:
+                    state.active_windows[f"{prefix}{wname}"] = pname
+    except Exception:
+        pass
+
+
+def _poll_multi_mode(
+    state: SidebarState,
+    all_profiles: list[Profile],
+    poller: StatusPoller,
+) -> None:
+    """Poll status and resolve labels for all profiles in multi-mode."""
+    merged_statuses: dict[str, AgentStatus] = {}
+    for prof in all_profiles:
+        ts = state.tmux_sessions.get(prof.name)
+        if ts is not None:
+            # Prune dead windows for this profile
+            _prune_dead_windows_multi(state, prof, ts)
+        # Collect windows for this profile
+        prefix = f"{prof.name}/"
+        profile_windows: dict[str, str] = {}
+        for wkey, pname in state.active_windows.items():
+            if wkey.startswith(prefix):
+                # Strip prefix for poll (tmux window names are unprefixed)
+                bare_key = wkey[len(prefix):]
+                profile_windows[bare_key] = pname
+        # Poll with bare keys, then re-prefix results
+        if profile_windows:
+            raw_statuses = poller.poll(profile_windows, ts)
+            for bare_key, status in raw_statuses.items():
+                merged_statuses[f"{prefix}{bare_key}"] = status
+        # Resolve labels for this profile's windows
+        _resolve_session_labels_multi(state, prof, poller)
+
+    state.agent_statuses = merged_statuses
+
+
+def _prune_dead_windows_multi(
+    state: SidebarState,
+    profile: Profile,
+    tmux_session: object,
+) -> None:
+    """Remove dead windows for a specific profile in multi-mode."""
+    if tmux_session is None:
+        return
+    prefix = f"{profile.name}/"
+    try:
+        live_names = {win.window_name for win in tmux_session.windows}  # type: ignore[attr-defined]
+    except Exception:
+        return
+    dead = []
+    for wkey in state.active_windows:
+        if wkey.startswith(prefix):
+            bare_name = wkey[len(prefix):]
+            if bare_name not in live_names:
+                dead.append(wkey)
+    for wkey in dead:
+        del state.active_windows[wkey]
+        state.session_labels.pop(wkey, None)
+        state.manual_labels.discard(wkey)
+
+
+def _resolve_session_labels_multi(
+    state: SidebarState,
+    profile: Profile,
+    poller: StatusPoller | None = None,
+) -> None:
+    """Resolve session labels for a single profile's windows in multi-mode."""
+    import psutil  # noqa: PLC0415
+
+    prefix = f"{profile.name}/"
+    for window_name, project_name in state.active_windows.items():
+        if not window_name.startswith(prefix):
+            continue
+        if window_name in state.manual_labels:
+            continue
+        if is_pending(window_name):
+            continue
+        proj = next((p for p in profile.projects if p.name == project_name), None)
+        if proj is None:
+            continue
+        abs_path = Path(profile.root) / proj.path
+
+        bare_wname = window_name[len(prefix):]
+        jsonl_session_id: str | None = None
+        if poller is not None:
+            claude_pid = poller._pid_cache.get(bare_wname)
+            if claude_pid is not None:
+                try:
+                    proc = psutil.Process(claude_pid)
+                    for f in proc.open_files():
+                        if f.path.endswith(".jsonl"):
+                            jsonl_session_id = Path(f.path).stem
+                            break
+                except (psutil.NoSuchProcess, psutil.AccessDenied):
+                    pass
+
+        if jsonl_session_id:
+            sid_prefix = jsonl_session_id
+        else:
+            parts = bare_wname.split(":", 1)
+            sid_prefix = parts[1] if len(parts) == 2 else None
+
+        label = get_session_topic(str(abs_path), session_id_prefix=sid_prefix)
+        if label is not None:
+            state.session_labels[window_name] = label
