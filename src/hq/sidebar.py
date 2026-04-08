@@ -463,7 +463,15 @@ def _render_multi_profile_list(
                 node_text = f"{pname}: {display_label}"
             else:
                 node_text = display_wname
-            if is_selected:
+            # Dead session grace period: dimmed with hourglass and countdown
+            if wkey in state.dead_since:
+                elapsed = time.monotonic() - state.dead_since[wkey]
+                remaining = max(0, int(DEAD_SESSION_TIMEOUT - elapsed))
+                if is_selected:
+                    session_label = f"[bold dim]\u23f3 {node_text} ({remaining}s)[/bold dim]"
+                else:
+                    session_label = f"[dim]\u23f3 {node_text} ({remaining}s)[/dim]"
+            elif is_selected:
                 session_label = f"[bold]{badge} {node_text}[/bold]"
             else:
                 session_label = f"{badge} {node_text}"
@@ -632,7 +640,15 @@ def _render_rename_input(
                     and state.project_index == proj_idx
                     and state.session_index == sess_i
                 )
-                if is_selected:
+                # Dead session grace period: dimmed with hourglass and countdown
+                if wname in state.dead_since:
+                    elapsed = time.monotonic() - state.dead_since[wname]
+                    remaining = max(0, int(DEAD_SESSION_TIMEOUT - elapsed))
+                    if is_selected:
+                        session_label = f"[bold dim]\u23f3 {node_text} ({remaining}s)[/bold dim]"
+                    else:
+                        session_label = f"[dim]\u23f3 {node_text} ({remaining}s)[/dim]"
+                elif is_selected:
                     session_label = f"[bold]{badge} {node_text}[/bold]"
                 else:
                     session_label = f"{badge} {node_text}"
@@ -695,7 +711,15 @@ def _render_project_list(
                 and state.project_index == proj_idx
                 and state.session_index == sess_i
             )
-            if is_session_selected:
+            # Dead session grace period: dimmed with hourglass and countdown
+            if wname in state.dead_since:
+                elapsed = time.monotonic() - state.dead_since[wname]
+                remaining = max(0, int(DEAD_SESSION_TIMEOUT - elapsed))
+                if is_session_selected:
+                    session_label = f"[bold dim]\u23f3 {node_text} ({remaining}s)[/bold dim]"
+                else:
+                    session_label = f"[dim]\u23f3 {node_text} ({remaining}s)[/dim]"
+            elif is_session_selected:
                 session_label = f"[bold]{badge} {node_text}[/bold]"
             else:
                 session_label = f"{badge} {node_text}"
@@ -1063,17 +1087,32 @@ def handle_key(
                         abs_path = Path(profile.root) / proj.path
                         _launch_new_session(state, proj, abs_path, tmux_session, profile)
                 elif state.session_index < len(sessions):
-                    # Enter on a session -> switch tmux window
                     wname = sessions[state.session_index]
-                    if tmux_session is not None:
-                        try:
-                            wins = tmux_session.windows.filter(window_name=wname)
-                            for win in wins:
-                                win.select()
-                                break
-                        except Exception:
-                            pass
-                    _focus_right_pane()
+                    if wname in state.dead_since:
+                        # Dead session: clean up and relaunch
+                        pname = state.active_windows.get(wname)
+                        if pname:
+                            proj = next((p for p in profile.projects if p.name == pname), None)
+                            if proj:
+                                abs_path = Path(profile.root) / proj.path
+                                # Remove the dead session state
+                                del state.dead_since[wname]
+                                del state.active_windows[wname]
+                                state.session_labels.pop(wname, None)
+                                state.manual_labels.discard(wname)
+                                # Launch a fresh session
+                                _launch_new_session(state, proj, abs_path, tmux_session, profile)
+                    else:
+                        # Enter on a live session -> switch tmux window
+                        if tmux_session is not None:
+                            try:
+                                wins = tmux_session.windows.filter(window_name=wname)
+                                for win in wins:
+                                    win.select()
+                                    break
+                            except Exception:
+                                pass
+                        _focus_right_pane()
 
         elif key == "r":
             if state.nav_level == 1:
@@ -1371,22 +1410,37 @@ def _handle_key_multi(
                     prof = state.profiles[pi]
                     prefix = f"{prof.name}/"
                     real_wname = wkey[len(prefix):] if wkey.startswith(prefix) else wkey
-                    # Switch tmux client to this profile's session
-                    subprocess.run(
-                        ["tmux", "switch-client", "-t", f"hq-{prof.name}"],
-                        check=False,
-                        capture_output=True,
-                    )
-                    # Select the window in that session
-                    ts = _get_tmux_session_for_profile(prof)
-                    if ts is not None:
-                        try:
-                            wins = ts.windows.filter(window_name=real_wname)  # type: ignore[attr-defined]
-                            for win in wins:
-                                win.select()
-                                break
-                        except Exception:
-                            pass
+
+                    if wkey in state.dead_since:
+                        # Dead session: clean up and relaunch
+                        pname = state.active_windows.get(wkey)
+                        if pname:
+                            proj = next((p for p in prof.projects if p.name == pname), None)
+                            if proj:
+                                abs_path = Path(prof.root) / proj.path
+                                del state.dead_since[wkey]
+                                del state.active_windows[wkey]
+                                state.session_labels.pop(wkey, None)
+                                state.manual_labels.discard(wkey)
+                                ts = _get_tmux_session_for_profile(prof)
+                                _launch_new_session(state, proj, abs_path, ts, prof)
+                    else:
+                        # Switch tmux client to this profile's session
+                        subprocess.run(
+                            ["tmux", "switch-client", "-t", f"hq-{prof.name}"],
+                            check=False,
+                            capture_output=True,
+                        )
+                        # Select the window in that session
+                        ts = _get_tmux_session_for_profile(prof)
+                        if ts is not None:
+                            try:
+                                wins = ts.windows.filter(window_name=real_wname)  # type: ignore[attr-defined]
+                                for win in wins:
+                                    win.select()
+                                    break
+                            except Exception:
+                                pass
                 elif item_type == "add_project":
                     pi = int(item_value)
                     state.active_profile_index = pi
@@ -1694,19 +1748,45 @@ def _prune_dead_windows(
     state: SidebarState,
     tmux_session: object | None,
 ) -> None:
-    """Remove windows from active_windows that no longer exist in tmux."""
+    """Remove windows from active_windows that no longer exist in tmux.
+
+    Uses DEAD_SESSION_TIMEOUT grace period before final removal.
+    During the grace period, windows are tracked in state.dead_since
+    so the UI can show a countdown and allow relaunch via Enter.
+    """
     if tmux_session is None:
         return
     try:
         live_names = {win.window_name for win in tmux_session.windows}  # type: ignore[attr-defined]
     except Exception:
         return
-    dead = [wname for wname in state.active_windows if wname not in live_names]
-    if dead:
-        for wname in dead:
-            del state.active_windows[wname]
-            state.session_labels.pop(wname, None)
-            state.manual_labels.discard(wname)
+
+    now = time.monotonic()
+    changed = False
+
+    # Mark newly dead windows (tmux window vanished)
+    for wname in list(state.active_windows):
+        if wname not in live_names:
+            if wname not in state.dead_since:
+                state.dead_since[wname] = now
+        else:
+            # Window came back to life — clear dead tracking
+            if wname in state.dead_since:
+                del state.dead_since[wname]
+
+    # Remove windows whose grace period has expired
+    expired = [
+        wname for wname, ts in state.dead_since.items()
+        if wname in state.active_windows and now - ts >= DEAD_SESSION_TIMEOUT
+    ]
+    for wname in expired:
+        del state.active_windows[wname]
+        del state.dead_since[wname]
+        state.session_labels.pop(wname, None)
+        state.manual_labels.discard(wname)
+        changed = True
+
+    if changed:
         save_session_labels(state.session_labels)
 
 
@@ -2018,6 +2098,7 @@ def run_sidebar(profile: Profile, *, all_profiles: list[Profile] | None = None) 
                     if state.multi_mode:
                         _poll_multi_mode(state, all_profiles, poller)  # type: ignore[arg-type]
                     else:
+                        _prune_dead_windows(state, tmux_session)
                         state.agent_statuses = poller.poll(state.active_windows, tmux_session)
                         _prune_dead_agents(state, tmux_session)
                         _resolve_session_labels(state, profile, poller)
@@ -2101,7 +2182,10 @@ def _prune_dead_windows_multi(
     profile: Profile,
     tmux_session: object,
 ) -> None:
-    """Remove dead windows for a specific profile in multi-mode."""
+    """Remove dead windows for a specific profile in multi-mode.
+
+    Uses DEAD_SESSION_TIMEOUT grace period, same as _prune_dead_windows.
+    """
     if tmux_session is None:
         return
     prefix = f"{profile.name}/"
@@ -2109,14 +2193,30 @@ def _prune_dead_windows_multi(
         live_names = {win.window_name for win in tmux_session.windows}  # type: ignore[attr-defined]
     except Exception:
         return
-    dead = []
-    for wkey in state.active_windows:
-        if wkey.startswith(prefix):
-            bare_name = wkey[len(prefix):]
-            if bare_name not in live_names:
-                dead.append(wkey)
-    for wkey in dead:
+
+    now = time.monotonic()
+
+    # Mark newly dead windows and clear revived ones
+    for wkey in list(state.active_windows):
+        if not wkey.startswith(prefix):
+            continue
+        bare_name = wkey[len(prefix):]
+        if bare_name not in live_names:
+            if wkey not in state.dead_since:
+                state.dead_since[wkey] = now
+        else:
+            if wkey in state.dead_since:
+                del state.dead_since[wkey]
+
+    # Remove windows whose grace period has expired
+    expired = [
+        wkey for wkey, ts in state.dead_since.items()
+        if wkey.startswith(prefix) and wkey in state.active_windows
+        and now - ts >= DEAD_SESSION_TIMEOUT
+    ]
+    for wkey in expired:
         del state.active_windows[wkey]
+        del state.dead_since[wkey]
         state.session_labels.pop(wkey, None)
         state.manual_labels.discard(wkey)
 

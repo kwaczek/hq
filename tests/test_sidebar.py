@@ -1184,11 +1184,8 @@ def test_render_sidebar_session_node_shows_raw_name_without_label() -> None:
     assert "my-app:abc123" in output, f"Expected raw window name in output:\n{output}"
 
 
-def test_prune_dead_windows_cleans_session_labels() -> None:
-    """_prune_dead_windows also removes stale entries from session_labels."""
-    profile = _make_profile(
-        projects=[{"name": "my-app", "path": "my-app"}]
-    )
+def test_prune_dead_windows_grace_period() -> None:
+    """_prune_dead_windows marks windows as dead but keeps them during grace period."""
     state = SidebarState(
         mode=SidebarMode.PROJECT_LIST,
         project_index=0,
@@ -1196,20 +1193,66 @@ def test_prune_dead_windows_cleans_session_labels() -> None:
         session_labels={"my-app:dead": "some label"},
     )
 
-    # Mock tmux session with no live windows
-    class _MockWindow:
-        def __init__(self, name: str) -> None:
-            self.window_name = name
+    class _MockTmuxSession:
+        @property
+        def windows(self):
+            return []  # no live windows
+
+    _prune_dead_windows(state, _MockTmuxSession())
+
+    # Window should still be in active_windows during grace period
+    assert "my-app:dead" in state.active_windows
+    assert "my-app:dead" in state.dead_since
+    assert "my-app:dead" in state.session_labels
+
+
+def test_prune_dead_windows_removes_after_timeout() -> None:
+    """_prune_dead_windows removes windows after grace period expires."""
+    import time
+    from hq.sidebar import DEAD_SESSION_TIMEOUT
+
+    state = SidebarState(
+        mode=SidebarMode.PROJECT_LIST,
+        project_index=0,
+        active_windows={"my-app:dead": "my-app"},
+        session_labels={"my-app:dead": "some label"},
+        dead_since={"my-app:dead": time.monotonic() - DEAD_SESSION_TIMEOUT - 1},
+    )
 
     class _MockTmuxSession:
         @property
         def windows(self):
-            return []  # no live windows — "my-app:dead" is dead
+            return []
 
     _prune_dead_windows(state, _MockTmuxSession())
 
     assert "my-app:dead" not in state.active_windows
+    assert "my-app:dead" not in state.dead_since
     assert "my-app:dead" not in state.session_labels
+
+
+def test_prune_dead_windows_revives_returned_window() -> None:
+    """_prune_dead_windows clears dead_since when a window comes back to life."""
+    import time
+
+    class _MockWindow:
+        def __init__(self, name: str) -> None:
+            self.window_name = name
+
+    state = SidebarState(
+        active_windows={"my-app:abc": "my-app"},
+        dead_since={"my-app:abc": time.monotonic() - 5},
+    )
+
+    class _MockTmuxSession:
+        @property
+        def windows(self):
+            return [_MockWindow("my-app:abc")]
+
+    _prune_dead_windows(state, _MockTmuxSession())
+
+    assert "my-app:abc" in state.active_windows
+    assert "my-app:abc" not in state.dead_since
 
 
 # ---------------------------------------------------------------------------
@@ -1395,13 +1438,17 @@ class TestRenameRender:
 
 
 class TestPruneManualLabels:
-    """Test that _prune_dead_windows cleans up manual_labels."""
+    """Test that _prune_dead_windows cleans up manual_labels after grace period."""
 
-    def test_prune_removes_manual_labels(self):
+    def test_prune_removes_manual_labels_after_timeout(self):
+        import time
+        from hq.sidebar import DEAD_SESSION_TIMEOUT
+
         state = SidebarState(
             active_windows={"dead:abc": "proj"},
             session_labels={"dead:abc": "My Label"},
             manual_labels={"dead:abc"},
+            dead_since={"dead:abc": time.monotonic() - DEAD_SESSION_TIMEOUT - 1},
         )
 
         # Mock tmux_session with no windows
@@ -2884,3 +2931,128 @@ class TestRenamePrefill:
         )
         output = _render_to_str(profile, state)
         assert "renaming: my-project|" in output
+
+
+# ---------------------------------------------------------------------------
+# Dead session grace period (#10)
+# ---------------------------------------------------------------------------
+
+
+class TestDeadSessionRendering:
+    """Tests for dead session visual indicator (dimmed + hourglass + countdown)."""
+
+    def test_dead_session_shows_hourglass_and_countdown(self) -> None:
+        """Dead session renders with hourglass emoji and remaining seconds."""
+        import time
+
+        profile = _make_profile(
+            projects=[{"name": "my-app", "path": "my-app"}]
+        )
+        state = SidebarState(
+            mode=SidebarMode.PROJECT_LIST,
+            project_index=0,
+            nav_level=1,
+            session_index=0,
+            active_windows={"my-app:abc123": "my-app"},
+            session_labels={"my-app:abc123": "Fix login"},
+            dead_since={"my-app:abc123": time.monotonic() - 5},  # 5s ago
+        )
+        output = _render_to_str(profile, state)
+        # Should show hourglass and countdown (approximately 25s remaining)
+        assert "\u23f3" in output, f"Expected hourglass in output:\n{output}"
+        assert "Fix login" in output, f"Expected label in output:\n{output}"
+        assert "s)" in output, f"Expected countdown in output:\n{output}"
+
+    def test_dead_session_no_status_badge(self) -> None:
+        """Dead session should show hourglass, not the regular status badge."""
+        import time
+
+        profile = _make_profile(
+            projects=[{"name": "my-app", "path": "my-app"}]
+        )
+        state = SidebarState(
+            mode=SidebarMode.PROJECT_LIST,
+            project_index=0,
+            nav_level=1,
+            session_index=0,
+            active_windows={"my-app:abc123": "my-app"},
+            agent_statuses={"my-app:abc123": AgentStatus.WORKING},
+            dead_since={"my-app:abc123": time.monotonic() - 10},
+        )
+        output = _render_to_str(profile, state)
+        assert "\u23f3" in output, f"Expected hourglass in output:\n{output}"
+
+    def test_live_session_no_hourglass(self) -> None:
+        """Live session (not in dead_since) should NOT show hourglass."""
+        profile = _make_profile(
+            projects=[{"name": "my-app", "path": "my-app"}]
+        )
+        state = SidebarState(
+            mode=SidebarMode.PROJECT_LIST,
+            project_index=0,
+            nav_level=1,
+            session_index=0,
+            active_windows={"my-app:abc123": "my-app"},
+            agent_statuses={"my-app:abc123": AgentStatus.WORKING},
+        )
+        output = _render_to_str(profile, state)
+        assert "\u23f3" not in output, f"Unexpected hourglass in output:\n{output}"
+
+
+class TestDeadSessionRelaunch:
+    """Tests for Enter on dead session to relaunch."""
+
+    def test_enter_on_dead_session_cleans_up_and_relaunches(self) -> None:
+        """Pressing Enter on a dead session removes dead state and calls _launch_new_session."""
+        import time
+        from unittest.mock import patch, MagicMock
+
+        profile = _make_profile(
+            projects=[{"name": "my-app", "path": "my-app"}]
+        )
+        state = SidebarState(
+            mode=SidebarMode.PROJECT_LIST,
+            project_index=0,
+            nav_level=1,
+            session_index=0,
+            active_windows={"my-app:abc123": "my-app"},
+            session_labels={"my-app:abc123": "Fix login"},
+            dead_since={"my-app:abc123": time.monotonic() - 5},
+        )
+
+        with patch("hq.sidebar._launch_new_session") as mock_launch:
+            result = handle_key("\r", state, profile, tmux_session=MagicMock())
+
+        # Old dead session state should be cleaned up
+        assert "my-app:abc123" not in result.dead_since
+        assert "my-app:abc123" not in result.active_windows
+        assert "my-app:abc123" not in result.session_labels
+        # _launch_new_session should have been called
+        mock_launch.assert_called_once()
+
+    def test_enter_on_live_session_does_not_relaunch(self) -> None:
+        """Pressing Enter on a live session switches window, does not relaunch."""
+        from unittest.mock import patch, MagicMock
+
+        profile = _make_profile(
+            projects=[{"name": "my-app", "path": "my-app"}]
+        )
+
+        mock_win = MagicMock()
+        mock_win.window_name = "my-app:abc123"
+        mock_tmux = MagicMock()
+        mock_tmux.windows.filter.return_value = [mock_win]
+
+        state = SidebarState(
+            mode=SidebarMode.PROJECT_LIST,
+            project_index=0,
+            nav_level=1,
+            session_index=0,
+            active_windows={"my-app:abc123": "my-app"},
+        )
+
+        with patch("hq.sidebar._launch_new_session") as mock_launch:
+            handle_key("\r", state, profile, tmux_session=mock_tmux)
+
+        mock_launch.assert_not_called()
+        mock_win.select.assert_called_once()
