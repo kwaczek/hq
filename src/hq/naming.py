@@ -18,6 +18,28 @@ _naming_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="ai-name
 # Maps window_name -> in-flight Future
 _pending_names: dict[str, Future] = {}  # type: ignore[type-arg]
 
+# Persistence file for session labels
+_LABELS_FILE = Path.home() / ".config" / "hq" / "session_labels.json"
+
+
+def load_session_labels() -> dict[str, str]:
+    """Load persisted session labels from disk."""
+    try:
+        if _LABELS_FILE.exists():
+            return json.loads(_LABELS_FILE.read_text())
+    except (json.JSONDecodeError, OSError):
+        pass
+    return {}
+
+
+def save_session_labels(labels: dict[str, str]) -> None:
+    """Persist session labels to disk."""
+    try:
+        _LABELS_FILE.parent.mkdir(parents=True, exist_ok=True)
+        _LABELS_FILE.write_text(json.dumps(labels, indent=2))
+    except OSError:
+        pass
+
 
 def extract_naming_context(jsonl_path: Path, max_messages: int = 3) -> str:
     """Extract first N real user messages from a JSONL session file.
@@ -86,8 +108,9 @@ def _run_claude_naming(context: str) -> str | None:
         return None
 
     prompt = (
-        "Reply with exactly 4 words (no punctuation) that describe what this "
-        "coding session is working on.\n\n"
+        "Reply with exactly 3 lowercase words (no punctuation, no verbs, no gerunds) "
+        "that label this coding session's topic. Use only nouns and adjectives. "
+        "Examples: 'customer wait times', 'sidebar rendering fix', 'api auth tokens'.\n\n"
         f"Session context: {context}"
     )
     try:
@@ -95,8 +118,9 @@ def _run_claude_naming(context: str) -> str | None:
             ["claude", "-p", prompt],
             capture_output=True,
             text=True,
-            timeout=20,
+            timeout=60,
             cwd="/tmp",
+            start_new_session=True,  # detach from parent process group
         )
         if result.returncode == 0:
             return result.stdout.strip()[:50]
@@ -105,12 +129,12 @@ def _run_claude_naming(context: str) -> str | None:
     return None
 
 
-def request_ai_name(window_name: str, jsonl_path: Path) -> None:
+def request_ai_name(window_name: str, jsonl_path: Path, state: SidebarState | None = None) -> None:
     """Submit a background AI naming request for window_name.
 
     If a request is already in flight, cancels/replaces it (best effort —
     the running thread may not actually stop, but the result will be discarded).
-    If the JSONL context is empty, does nothing.
+    If the JSONL context is empty, sets label to "new session".
     """
     if window_name in _pending_names:
         existing = _pending_names.pop(window_name)
@@ -118,6 +142,9 @@ def request_ai_name(window_name: str, jsonl_path: Path) -> None:
 
     context = extract_naming_context(jsonl_path)
     if not context:
+        if state is not None:
+            state.session_labels[window_name] = "new session"
+            state.manual_labels.add(window_name)
         return
 
     future = _naming_executor.submit(_run_claude_naming, context)
@@ -138,6 +165,8 @@ def collect_ai_names(state: SidebarState) -> None:
             label = future.result()
             if label is not None and window_name not in state.manual_labels:
                 state.session_labels[window_name] = label
+                state.manual_labels.add(window_name)
+                save_session_labels(state.session_labels)
         except Exception:
             pass  # silently skip on error
 

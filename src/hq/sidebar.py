@@ -23,7 +23,7 @@ from rich.tree import Tree
 from hq.agents import build_agent_command
 from hq.config import add_project, find_profile, load_config, save_config
 from hq.models import Profile, Project
-from hq.naming import collect_ai_names, is_pending, request_ai_name
+from hq.naming import collect_ai_names, is_pending, load_session_labels, request_ai_name, save_session_labels
 from hq.sessions import SessionInfo, get_session_topic, list_sessions, project_claude_dir
 from hq.status import AgentStatus, BADGE, StatusPoller, get_other_profile_summaries
 
@@ -750,6 +750,7 @@ def _apply_rename(state: "SidebarState", profile: "Profile") -> None:
         window_name = target[len("session:"):]
         state.session_labels[window_name] = new_name
         state.manual_labels.add(window_name)
+        save_session_labels(state.session_labels)
 
     elif target.startswith("project:"):
         proj_idx = int(target[len("project:"):])
@@ -881,7 +882,7 @@ def handle_key(
                             if jsonl_path is not None:
                                 state.manual_labels.discard(wname)  # allow AI to overwrite
                                 state.session_labels[wname] = "naming..."
-                                request_ai_name(wname, jsonl_path)
+                                request_ai_name(wname, jsonl_path, state)
 
     elif state.mode == SidebarMode.RENAME_INPUT:
         if key == readchar.key.ESC:
@@ -1431,10 +1432,12 @@ def _prune_dead_windows(
     except Exception:
         return
     dead = [wname for wname in state.active_windows if wname not in live_names]
-    for wname in dead:
-        del state.active_windows[wname]
-        state.session_labels.pop(wname, None)
-        state.manual_labels.discard(wname)
+    if dead:
+        for wname in dead:
+            del state.active_windows[wname]
+            state.session_labels.pop(wname, None)
+            state.manual_labels.discard(wname)
+        save_session_labels(state.session_labels)
 
 
 def _prune_dead_agents(
@@ -1679,6 +1682,13 @@ def run_sidebar(profile: Profile, *, all_profiles: list[Profile] | None = None) 
     else:
         if tmux_session is not None:
             _rebuild_active_windows(state, profile, tmux_session)
+
+    # Load persisted session labels
+    saved_labels = load_session_labels()
+    for wname in state.active_windows:
+        if wname in saved_labels:
+            state.session_labels[wname] = saved_labels[wname]
+            state.manual_labels.add(wname)
 
     # Initialize status poller (D-01)
     poller = StatusPoller()

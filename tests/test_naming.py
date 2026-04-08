@@ -378,7 +378,7 @@ class TestRunClaudeNaming:
         assert cmd[0] == "claude"
         assert cmd[1] == "-p"
         assert call_args[1]["cwd"] == "/tmp"
-        assert call_args[1]["timeout"] == 20
+        assert call_args[1]["timeout"] == 60
         assert call_args[1]["capture_output"] is True
         assert result == "fix login auth bug"
 
