@@ -152,7 +152,8 @@ def test_render_sidebar_help_footer_full() -> None:
     )
     output = _render_to_str(profile, selected=0)
     assert "Enter  select" in output, f"Expected 'Enter  select' in output:\n{output}"
-    assert "q  quit" in output, f"Expected 'q  quit' in output:\n{output}"
+    assert "q  detach" in output, f"Expected 'q  detach' in output:\n{output}"
+    assert "Q  quit all" in output, f"Expected 'Q  quit all' in output:\n{output}"
 
 
 # ---------------------------------------------------------------------------
@@ -503,6 +504,46 @@ def test_state_machine_new_session_no_tmux() -> None:
     assert result.mode == SidebarMode.PROJECT_LIST
 
 
+def test_state_machine_second_project_menu_with_active_session_on_first() -> None:
+    """Enter on the second project shows PROJECT_MENU even when the first project
+    has an active session (regression: flat-list index was not remapped to project index).
+    """
+    profile = _make_profile(
+        projects=[
+            {"name": "home-assistant", "path": "home-assistant"},
+            {"name": "hq", "path": "hq"},
+        ]
+    )
+    # home-assistant has an active session — inserts a session row into the flat list,
+    # pushing "hq" from flat index 1 to flat index 2.
+    state = SidebarState(
+        mode=SidebarMode.PROJECT_LIST,
+        project_index=0,
+        active_windows={"home-assistant:abc123": "home-assistant"},
+    )
+
+    # Navigate down twice: past home-assistant (index 0), past the session node (index 1),
+    # landing on hq (index 2).
+    state = handle_key("j", state, profile, tmux_session=None)
+    state = handle_key("j", state, profile, tmux_session=None)
+    assert state.project_index == 2, "Should be on flat index 2 (hq project row)"
+
+    # Press Enter — should transition to PROJECT_MENU for hq (project index 1).
+    state = handle_key("\r", state, profile, tmux_session=None)
+    assert state.mode == SidebarMode.PROJECT_MENU, (
+        f"Expected PROJECT_MENU after Enter on hq, got {state.mode}"
+    )
+    assert state.project_index == 1, (
+        f"project_index should be remapped to profile.projects index 1 (hq), got {state.project_index}"
+    )
+
+    # Render the menu: hq should appear selected with inline options visible.
+    console_output = _render_to_str(profile, state)
+    assert "> hq" in console_output, f"Expected '> hq' selected in menu:\n{console_output}"
+    assert "New session" in console_output, f"Expected 'New session' option:\n{console_output}"
+    assert "Resume session" in console_output, f"Expected 'Resume session' option:\n{console_output}"
+
+
 # ---------------------------------------------------------------------------
 # Phase 4: SidebarState.agent_statuses field
 # ---------------------------------------------------------------------------
@@ -633,6 +674,24 @@ def test_render_sidebar_session_node_shows_errored_badge() -> None:
     output = _render_to_str(profile, state)
     assert "◎" not in output, f"Should not contain static ◎:\n{output}"
     assert "✘" in output, f"Expected errored badge ✘ in output:\n{output}"
+
+
+def test_render_sidebar_help_footer_includes_tab_panel() -> None:
+    """Help footer should include 'Tab  panel' for pane switching."""
+    profile = _make_profile(projects=[{"name": "my-app", "path": "my-app"}])
+    state = SidebarState()
+    output = _render_to_str(profile, state)
+    assert "Tab  panel" in output, f"Expected 'Tab  panel' in footer:\n{output}"
+
+
+def test_handle_key_ignores_tab() -> None:
+    """Tab key is not handled by handle_key (handled at run_sidebar level)."""
+    profile = _make_profile(projects=[{"name": "my-app", "path": "my-app"}])
+    state = SidebarState(mode=SidebarMode.PROJECT_LIST, project_index=0)
+    result = handle_key("\t", state, profile, tmux_session=None)
+    # State should be unchanged
+    assert result.mode == SidebarMode.PROJECT_LIST
+    assert result.project_index == 0
 
 
 def test_render_sidebar_no_static_circle_in_sidebar() -> None:

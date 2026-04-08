@@ -59,7 +59,7 @@ async def _create_hq_window(
     right_session_refreshed = app.get_session_by_id(right_session.session_id)
     if right_session_refreshed is not None:
         grid = right_session_refreshed.grid_size
-        sidebar_cols = max(30, int(grid.width * 0.30))
+        sidebar_cols = max(50, int(grid.width * 0.30))
         left_session.preferred_size = iterm2.util.Size(sidebar_cols, grid.height)
         await tab.async_update_layout()
 
@@ -104,6 +104,18 @@ async def _create_hq_window(
     except Exception:
         pass  # Welcome message is nice-to-have, not critical
 
+    # Bind Shift+Tab (BTab) in tmux to return focus to the sidebar (Cmd+[)
+    try:
+        import subprocess as sp  # noqa: PLC0415
+        sp.run(
+            ["tmux", "bind-key", "-n", "BTab",
+             "run-shell",
+             "osascript -e 'tell application \"System Events\" to keystroke \"[\" using command down'"],
+            capture_output=True,
+        )
+    except Exception:
+        pass
+
 
 async def _reattach_hq_window(
     connection: "iterm2.Connection", profile: "Profile"
@@ -128,7 +140,7 @@ async def _reattach_hq_window(
     right_session_refreshed = app.get_session_by_id(right_session.session_id)
     if right_session_refreshed is not None:
         grid = right_session_refreshed.grid_size
-        sidebar_cols = max(30, int(grid.width * 0.30))
+        sidebar_cols = max(50, int(grid.width * 0.30))
         left_session.preferred_size = iterm2.util.Size(sidebar_cols, grid.height)
         await tab.async_update_layout()
 
@@ -140,6 +152,18 @@ async def _reattach_hq_window(
     await right_session.async_send_text(
         f"tmux attach -t {tmux_session_name}\n"
     )
+
+    # Bind Shift+Tab (BTab) in tmux to return focus to the sidebar (Cmd+[)
+    try:
+        import subprocess as sp  # noqa: PLC0415
+        sp.run(
+            ["tmux", "bind-key", "-n", "BTab",
+             "run-shell",
+             "osascript -e 'tell application \"System Events\" to keystroke \"[\" using command down'"],
+            capture_output=True,
+        )
+    except Exception:
+        pass
 
 
 async def _focus_existing_window(
