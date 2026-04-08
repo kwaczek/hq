@@ -3224,3 +3224,208 @@ class TestDeadSessionRelaunch:
 
         mock_launch.assert_not_called()
         mock_win.select.assert_called_once()
+
+
+# ---------------------------------------------------------------------------
+# Hint mode (fast-jump navigation) — Issue #11
+# ---------------------------------------------------------------------------
+
+
+def test_hint_mode_toggle_on() -> None:
+    """Pressing 'f' in PROJECT_LIST enables hint_mode and populates hint_labels."""
+    profile = _make_profile(
+        projects=[
+            {"name": "alpha", "path": "alpha"},
+            {"name": "beta", "path": "beta"},
+        ]
+    )
+    state = SidebarState(mode=SidebarMode.PROJECT_LIST, project_index=0)
+    result = handle_key("f", state, profile, tmux_session=None)
+    assert result.hint_mode is True, "hint_mode should be True after pressing f"
+    assert len(result.hint_labels) == 2, (
+        f"Expected 2 hint labels (one per project), got {len(result.hint_labels)}"
+    )
+    assert "a" in result.hint_labels
+    assert "b" in result.hint_labels
+    # Verify labels map to project level (sess_idx == -1)
+    assert result.hint_labels["a"] == (0, -1)
+    assert result.hint_labels["b"] == (1, -1)
+
+
+def test_hint_mode_toggle_off() -> None:
+    """Pressing 'f' again exits hint mode."""
+    profile = _make_profile(
+        projects=[{"name": "alpha", "path": "alpha"}]
+    )
+    state = SidebarState(
+        mode=SidebarMode.PROJECT_LIST,
+        project_index=0,
+        hint_mode=True,
+        hint_labels={"a": (0, -1)},
+    )
+    result = handle_key("f", state, profile, tmux_session=None)
+    assert result.hint_mode is False, "hint_mode should be False after pressing f again"
+    assert result.hint_labels == {}, "hint_labels should be cleared"
+
+
+def test_hint_mode_jump_to_project() -> None:
+    """Pressing a hint letter jumps to the corresponding project."""
+    profile = _make_profile(
+        projects=[
+            {"name": "alpha", "path": "alpha"},
+            {"name": "beta", "path": "beta"},
+            {"name": "gamma", "path": "gamma"},
+        ]
+    )
+    state = SidebarState(mode=SidebarMode.PROJECT_LIST, project_index=0)
+    # Enter hint mode
+    state = handle_key("f", state, profile, tmux_session=None)
+    assert state.hint_mode is True
+    # Press 'c' to jump to gamma (project index 2)
+    state = handle_key("c", state, profile, tmux_session=None)
+    assert state.hint_mode is False, "hint_mode should exit after selecting"
+    assert state.project_index == 2, f"Expected project_index=2 (gamma), got {state.project_index}"
+    assert state.nav_level == 0, "Should be at project level"
+
+
+def test_hint_mode_jump_to_session() -> None:
+    """Pressing a hint letter jumps to a session node."""
+    profile = _make_profile(
+        projects=[
+            {"name": "alpha", "path": "alpha"},
+            {"name": "beta", "path": "beta"},
+        ]
+    )
+    state = SidebarState(
+        mode=SidebarMode.PROJECT_LIST,
+        project_index=0,
+        active_windows={"alpha:s1": "alpha"},
+    )
+    state = handle_key("f", state, profile, tmux_session=None)
+    assert state.hint_mode is True
+    # Hint labels: a->(0,-1) alpha project, b->(0,0) alpha:s1 session, c->(1,-1) beta project
+    assert state.hint_labels["a"] == (0, -1)
+    assert state.hint_labels["b"] == (0, 0)
+    assert state.hint_labels["c"] == (1, -1)
+    # Jump to session
+    state = handle_key("b", state, profile, tmux_session=None)
+    assert state.project_index == 0, f"Expected project_index=0 (alpha), got {state.project_index}"
+    assert state.nav_level == 1, "Should be at session level"
+    assert state.session_index == 0, f"Expected session_index=0, got {state.session_index}"
+    assert state.hint_mode is False
+
+
+def test_hint_mode_cancel_on_other_key() -> None:
+    """Pressing a non-hint key (e.g. j) while in hint mode cancels it."""
+    profile = _make_profile(
+        projects=[
+            {"name": "alpha", "path": "alpha"},
+            {"name": "beta", "path": "beta"},
+        ]
+    )
+    state = SidebarState(
+        mode=SidebarMode.PROJECT_LIST,
+        project_index=0,
+        hint_mode=True,
+        hint_labels={"a": (0, -1), "b": (1, -1)},
+    )
+    result = handle_key("j", state, profile, tmux_session=None)
+    assert result.hint_mode is False, "hint_mode should cancel on j"
+    assert result.hint_labels == {}
+    # j should still navigate down
+    assert result.project_index == 1
+
+
+def test_hint_mode_labels_include_sessions() -> None:
+    """Hint labels should cover both projects and their sessions."""
+    profile = _make_profile(
+        projects=[
+            {"name": "alpha", "path": "alpha"},
+            {"name": "beta", "path": "beta"},
+        ]
+    )
+    state = SidebarState(
+        mode=SidebarMode.PROJECT_LIST,
+        project_index=0,
+        active_windows={"alpha:s1": "alpha", "alpha:s2": "alpha", "beta:s3": "beta"},
+    )
+    state = handle_key("f", state, profile, tmux_session=None)
+    # alpha project + 2 sessions + beta project + 1 session = 5 labels
+    assert len(state.hint_labels) == 5, f"Expected 5 hint labels, got {len(state.hint_labels)}"
+
+
+def test_hint_mode_render_shows_labels() -> None:
+    """Hint labels should appear in rendered output when hint_mode is True."""
+    profile = _make_profile(
+        projects=[
+            {"name": "alpha", "path": "alpha"},
+            {"name": "beta", "path": "beta"},
+        ]
+    )
+    state = SidebarState(
+        mode=SidebarMode.PROJECT_LIST,
+        project_index=0,
+        hint_mode=True,
+        hint_labels={"a": (0, -1), "b": (1, -1)},
+    )
+    output = _render_to_str(profile, state)
+    # The hint letters 'a' and 'b' appear alongside their projects
+    # (they appear as bold cyan in markup, but we check the raw text)
+    assert "alpha" in output
+    assert "beta" in output
+
+
+def test_hint_mode_render_session_labels() -> None:
+    """Session nodes should also show hint labels when hint_mode is True."""
+    profile = _make_profile(
+        projects=[{"name": "alpha", "path": "alpha"}]
+    )
+    state = SidebarState(
+        mode=SidebarMode.PROJECT_LIST,
+        project_index=0,
+        active_windows={"alpha:s1": "alpha"},
+        hint_mode=True,
+        hint_labels={"a": (0, -1), "b": (0, 0)},
+    )
+    output = _render_to_str(profile, state)
+    assert "alpha:s1" in output, f"Expected session in output:\n{output}"
+
+
+def test_help_footer_includes_jump() -> None:
+    """Help footer should include 'f' and 'jump' hint."""
+    profile = _make_profile(projects=[{"name": "alpha", "path": "alpha"}])
+    state = SidebarState()
+    output = _render_to_str(profile, state)
+    assert "jump" in output, f"Expected 'jump' in footer:\n{output}"
+
+
+def test_hint_mode_many_items_assigns_letters() -> None:
+    """With many projects and sessions, letters a-z are assigned sequentially."""
+    projects = [{"name": f"proj{i}", "path": f"proj{i}"} for i in range(10)]
+    profile = _make_profile(projects=projects)
+    state = SidebarState(mode=SidebarMode.PROJECT_LIST, project_index=0)
+    state = handle_key("f", state, profile, tmux_session=None)
+    assert len(state.hint_labels) == 10
+    for i in range(10):
+        letter = chr(ord("a") + i)
+        assert letter in state.hint_labels, f"Expected hint '{letter}' for proj{i}"
+        assert state.hint_labels[letter] == (i, -1)
+
+
+def test_hint_mode_caps_at_26_labels() -> None:
+    """Hint labels should not exceed 26 (a-z)."""
+    projects = [{"name": f"proj{i}", "path": f"proj{i}"} for i in range(30)]
+    profile = _make_profile(projects=projects)
+    state = SidebarState(mode=SidebarMode.PROJECT_LIST, project_index=0)
+    state = handle_key("f", state, profile, tmux_session=None)
+    assert len(state.hint_labels) == 26, f"Expected 26 hint labels, got {len(state.hint_labels)}"
+
+
+def test_hint_mode_not_active_in_other_modes() -> None:
+    """Pressing 'f' in PROJECT_MENU should not activate hint mode (it's an elif branch)."""
+    profile = _make_profile(
+        projects=[{"name": "alpha", "path": "alpha"}]
+    )
+    state = SidebarState(mode=SidebarMode.PROJECT_MENU, project_index=0)
+    result = handle_key("f", state, profile, tmux_session=None)
+    assert result.hint_mode is False

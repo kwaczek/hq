@@ -82,6 +82,8 @@ class SidebarState:
     tmux_sessions: dict[str, object] = field(default_factory=dict)  # profile_name -> libtmux Session
     saved_project_index: int | None = None  # preserved project_index for restore on Escape
     active_tmux_window: str | None = None   # window currently displayed in right tmux pane
+    hint_mode: bool = False                # True when fast-jump hint labels are visible
+    hint_labels: dict[str, tuple[int, int]] = field(default_factory=dict)  # letter -> (proj_idx, sess_idx); sess_idx=-1 means project level
 
 
 # ---------------------------------------------------------------------------
@@ -355,8 +357,10 @@ def render_sidebar(profile: Profile, state: SidebarState | int) -> RenderableTyp
     help_text.append("      rename     ", style="dim")
     help_text.append("n", style="bold")
     help_text.append("    AI name\n", style="dim")
-    help_text.append("  q", style="bold")
-    help_text.append("      quit", style="dim")
+    help_text.append("  f", style="bold")
+    help_text.append("      jump       ", style="dim")
+    help_text.append("q", style="bold")
+    help_text.append("    quit", style="dim")
     footer = Panel(help_text, border_style="dim", padding=(0, 1))
 
     # Sidebar panel wrapping the tree
@@ -688,6 +692,11 @@ def _render_project_list(
     num_projects = len(profile.projects)
     is_on_add_project = state.nav_level == 0 and state.project_index == num_projects
 
+    # Build reverse lookup from (proj_idx, sess_idx) -> hint letter when hint mode is active
+    hint_by_pos: dict[tuple[int, int], str] = {}
+    if state.hint_mode:
+        hint_by_pos = {v: k for k, v in state.hint_labels.items()}
+
     # Render project nodes
     project_nodes: dict[int, object] = {}
     for proj_idx, proj in enumerate(profile.projects):
@@ -699,10 +708,12 @@ def _render_project_list(
         display_name = marquee_text(proj.name, state.marquee_tick)
         proj_badge = _get_project_badge(proj.name, state.active_windows, state.agent_statuses)
         badge_suffix = f" {proj_badge}" if proj_badge else ""
+        hint_letter = hint_by_pos.get((proj_idx, -1), "")
+        hint_suffix = f" [bold cyan]{hint_letter}[/bold cyan]" if hint_letter else ""
         if is_selected:
-            label = f"[bold]> {display_name}[/bold]{badge_suffix}"
+            label = f"[bold]> {display_name}[/bold]{badge_suffix}{hint_suffix}"
         else:
-            label = f"[bold]  {display_name}[/bold]{badge_suffix}"
+            label = f"[bold]  {display_name}[/bold]{badge_suffix}{hint_suffix}"
         node = tree.add(label)
         project_nodes[proj_idx] = node
 
@@ -724,22 +735,24 @@ def _render_project_list(
                 and state.session_index == sess_i
             )
             is_active_tmux = state.active_tmux_window == wname
+            sess_hint_letter = hint_by_pos.get((proj_idx, sess_i), "")
+            sess_hint_suffix = f" [bold cyan]{sess_hint_letter}[/bold cyan]" if sess_hint_letter else ""
             # Dead session grace period: dimmed with hourglass and countdown
             if wname in state.dead_since:
                 elapsed = time.monotonic() - state.dead_since[wname]
                 remaining = max(0, int(DEAD_SESSION_TIMEOUT - elapsed))
                 if is_session_selected:
-                    session_label = f"[bold dim]\u23f3 {node_text} ({remaining}s)[/bold dim]"
+                    session_label = f"[bold dim]\u23f3 {node_text} ({remaining}s)[/bold dim]{sess_hint_suffix}"
                 else:
-                    session_label = f"[dim]\u23f3 {node_text} ({remaining}s)[/dim]"
+                    session_label = f"[dim]\u23f3 {node_text} ({remaining}s)[/dim]{sess_hint_suffix}"
             elif is_session_selected and is_active_tmux:
-                session_label = f"[bold cyan]▶[/bold cyan] [bold]{badge} {node_text}[/bold]"
+                session_label = f"[bold cyan]▶[/bold cyan] [bold]{badge} {node_text}[/bold]{sess_hint_suffix}"
             elif is_active_tmux:
-                session_label = f"[cyan]▶[/cyan] {badge} {node_text}"
+                session_label = f"[cyan]▶[/cyan] {badge} {node_text}{sess_hint_suffix}"
             elif is_session_selected:
-                session_label = f"[bold]{badge} {node_text}[/bold]"
+                session_label = f"[bold]{badge} {node_text}[/bold]{sess_hint_suffix}"
             else:
-                session_label = f"  {badge} {node_text}"
+                session_label = f"  {badge} {node_text}{sess_hint_suffix}"
             project_node = project_nodes.get(proj_idx)
             if project_node is not None:
                 project_node.add(session_label)  # type: ignore[attr-defined]
@@ -1053,6 +1066,11 @@ def handle_key(
     num_projects = len(profile.projects)
 
     if state.mode == SidebarMode.PROJECT_LIST:
+        # Cancel hint mode on any key that isn't "f" toggle or a valid hint letter
+        if state.hint_mode and key != "f" and key not in state.hint_labels:
+            state.hint_mode = False
+            state.hint_labels = {}
+
         if key in ("j", readchar.key.DOWN):
             if state.nav_level == 0:
                 # Navigate within project level (projects + add_project button)
@@ -1240,6 +1258,57 @@ def handle_key(
                     if prev_idx >= 0:
                         _swap_sessions(state, profile, state.project_index, state.session_index, prev_idx)
                         state.session_index = prev_idx
+
+        elif key == "f":
+            if state.hint_mode:
+                # Toggle off
+                state.hint_mode = False
+                state.hint_labels = {}
+            else:
+                # Toggle on — assign a-z labels to each project and its sessions
+                state.hint_mode = True
+                labels: dict[str, tuple[int, int]] = {}
+                letter_idx = 0
+                for pi in range(num_projects):
+                    if letter_idx >= 26:
+                        break
+                    labels[chr(ord("a") + letter_idx)] = (pi, -1)
+                    letter_idx += 1
+                    sessions = _get_project_sessions(profile, state.active_windows, pi)
+                    for si in range(len(sessions)):
+                        if letter_idx >= 26:
+                            break
+                        labels[chr(ord("a") + letter_idx)] = (pi, si)
+                        letter_idx += 1
+                state.hint_labels = labels
+
+        elif state.hint_mode and len(key) == 1 and key in state.hint_labels:
+            # Jump to the hinted item
+            pi, si = state.hint_labels[key]
+            state.project_index = pi
+            if si == -1:
+                # Jump to project level
+                state.nav_level = 0
+                state.session_index = 0
+            else:
+                # Jump to session level
+                state.nav_level = 1
+                state.session_index = si
+                # Also switch tmux window to this session
+                sessions = _get_project_sessions(profile, state.active_windows, pi)
+                if si < len(sessions):
+                    wname = sessions[si]
+                    state.active_tmux_window = wname
+                    if tmux_session is not None:
+                        try:
+                            wins = tmux_session.windows.filter(window_name=wname)
+                            for win in wins:
+                                win.select()
+                                break
+                        except Exception:
+                            pass
+            state.hint_mode = False
+            state.hint_labels = {}
 
     elif state.mode == SidebarMode.RENAME_INPUT:
         if key == readchar.key.ESC:
