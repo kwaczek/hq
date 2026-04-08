@@ -716,3 +716,409 @@ def test_render_sidebar_no_static_circle_in_sidebar() -> None:
     )
     output = _render_to_str(profile, state)
     assert "◎" not in output, f"Static ◎ should be gone from all session nodes:\n{output}"
+
+
+# ---------------------------------------------------------------------------
+# Add-project button and ADD_PROJECT mode
+# ---------------------------------------------------------------------------
+
+
+def test_render_sidebar_add_project_button_appears() -> None:
+    """'[+] Add project' row appears at the bottom of the project list."""
+    from hq.sidebar import _build_flat_items
+
+    profile = _make_profile(
+        projects=[
+            {"name": "my-app", "path": "my-app"},
+        ]
+    )
+    state = SidebarState(mode=SidebarMode.PROJECT_LIST, project_index=0)
+    output = _render_to_str(profile, state)
+    assert "[+] Add project" in output, f"Expected '[+] Add project' in output:\n{output}"
+
+
+def test_render_sidebar_add_project_button_at_end_of_flat_list() -> None:
+    """add_project sentinel is the last item in the flat list."""
+    from hq.sidebar import _build_flat_items
+
+    profile = _make_profile(
+        projects=[
+            {"name": "my-app", "path": "my-app"},
+            {"name": "other", "path": "other"},
+        ]
+    )
+    flat = _build_flat_items(profile, {})
+    assert flat[-1] == ("add_project", -1), (
+        f"Last flat item should be ('add_project', -1), got {flat[-1]}"
+    )
+
+
+def test_render_sidebar_add_project_button_selected_shows_bold() -> None:
+    """When the add-project row is selected, it renders with bold '>' prefix."""
+    profile = _make_profile(
+        projects=[
+            {"name": "my-app", "path": "my-app"},
+        ]
+    )
+    # project_index=1 selects the add_project row (after the single project at index 0)
+    state = SidebarState(mode=SidebarMode.PROJECT_LIST, project_index=1)
+    output = _render_to_str(profile, state)
+    assert "> [+] Add project" in output, (
+        f"Expected bold '> [+] Add project' when selected:\n{output}"
+    )
+
+
+def test_state_machine_enter_on_add_project_transitions_to_add_project_mode() -> None:
+    """Pressing Enter on the '[+] Add project' row transitions to ADD_PROJECT mode."""
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        profile = _make_profile(
+            projects=[{"name": "my-app", "path": "my-app"}],
+            root=tmpdir,
+        )
+        # project_index=1 is the add_project sentinel
+        state = SidebarState(mode=SidebarMode.PROJECT_LIST, project_index=1)
+        result = handle_key("\r", state, profile, tmux_session=None)
+        assert result.mode == SidebarMode.ADD_PROJECT, (
+            f"Expected ADD_PROJECT after Enter on add-project row, got {result.mode}"
+        )
+        assert result.browser_path is not None, "browser_path should be set"
+        assert result.browser_index == 0, "browser_index should reset to 0"
+
+
+def test_state_machine_esc_from_add_project_returns_to_project_list() -> None:
+    """Esc in ADD_PROJECT mode returns to PROJECT_LIST without adding anything."""
+    import readchar as rc
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        profile = _make_profile(
+            projects=[{"name": "my-app", "path": "my-app"}],
+            root=tmpdir,
+        )
+        state = SidebarState(
+            mode=SidebarMode.ADD_PROJECT,
+            browser_path=Path(tmpdir),
+            browser_index=0,
+            browser_entries=[],
+        )
+        result = handle_key(rc.key.ESC, state, profile, tmux_session=None)
+        assert result.mode == SidebarMode.PROJECT_LIST, (
+            f"Expected PROJECT_LIST after Esc from ADD_PROJECT, got {result.mode}"
+        )
+        assert result.browser_path is None, "browser_path should be cleared on Esc"
+
+
+def test_add_project_mode_shows_folder_browser() -> None:
+    """ADD_PROJECT mode renders a folder browser with directory listing."""
+    import tempfile, os
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        # Create some subdirectories
+        os.makedirs(os.path.join(tmpdir, "subdir-a"))
+        os.makedirs(os.path.join(tmpdir, "subdir-b"))
+        profile = _make_profile(projects=[], root=tmpdir)
+        state = SidebarState(
+            mode=SidebarMode.ADD_PROJECT,
+            browser_path=Path(tmpdir),
+            browser_index=0,
+            browser_entries=["subdir-a", "subdir-b"],
+        )
+        output = _render_to_str(profile, state)
+        assert "subdir-a" in output, f"Expected 'subdir-a' in browser output:\n{output}"
+        assert "subdir-b" in output, f"Expected 'subdir-b' in browser output:\n{output}"
+
+
+def test_add_project_mode_shows_hint_line() -> None:
+    """ADD_PROJECT mode renders the hint line with key bindings."""
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        profile = _make_profile(projects=[], root=tmpdir)
+        state = SidebarState(
+            mode=SidebarMode.ADD_PROJECT,
+            browser_path=Path(tmpdir),
+            browser_index=0,
+            browser_entries=[],
+        )
+        output = _render_to_str(profile, state)
+        assert "Enter=open" in output, f"Expected 'Enter=open' hint in output:\n{output}"
+        assert "a=add here" in output, f"Expected 'a=add here' hint in output:\n{output}"
+        assert "Esc=cancel" in output, f"Expected 'Esc=cancel' hint in output:\n{output}"
+
+
+def test_add_project_mode_no_dotdot_at_root() -> None:
+    """ADD_PROJECT mode at profile.root should NOT show '..' entry."""
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        profile = _make_profile(projects=[], root=tmpdir)
+        state = SidebarState(
+            mode=SidebarMode.ADD_PROJECT,
+            browser_path=Path(tmpdir),
+            browser_index=0,
+            browser_entries=[],
+        )
+        output = _render_to_str(profile, state)
+        assert ".." not in output, f"'..' should not appear when at profile.root:\n{output}"
+
+
+def test_add_project_mode_shows_dotdot_in_subdir() -> None:
+    """ADD_PROJECT mode inside a subdirectory shows '..' to navigate up."""
+    import tempfile, os
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        subdir = os.path.join(tmpdir, "subdir")
+        os.makedirs(subdir)
+        profile = _make_profile(projects=[], root=tmpdir)
+        state = SidebarState(
+            mode=SidebarMode.ADD_PROJECT,
+            browser_path=Path(subdir),
+            browser_index=0,
+            browser_entries=[],
+        )
+        output = _render_to_str(profile, state)
+        assert ".." in output, f"Expected '..' when inside a subdirectory:\n{output}"
+
+
+def test_add_project_mode_j_k_navigation() -> None:
+    """j/k in ADD_PROJECT mode navigates browser_index, clamped at bounds."""
+    import tempfile, os
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        os.makedirs(os.path.join(tmpdir, "a"))
+        os.makedirs(os.path.join(tmpdir, "b"))
+        profile = _make_profile(projects=[], root=tmpdir)
+        state = SidebarState(
+            mode=SidebarMode.ADD_PROJECT,
+            browser_path=Path(tmpdir),
+            browser_index=0,
+            browser_entries=["a", "b"],
+        )
+        # j moves down
+        result = handle_key("j", state, profile, tmux_session=None)
+        assert result.browser_index == 1, f"Expected browser_index=1 after j, got {result.browser_index}"
+
+        # j at last stays clamped
+        result = handle_key("j", result, profile, tmux_session=None)
+        assert result.browser_index == 1, f"Expected browser_index clamped at 1, got {result.browser_index}"
+
+        # k moves up
+        result = handle_key("k", result, profile, tmux_session=None)
+        assert result.browser_index == 0, f"Expected browser_index=0 after k, got {result.browser_index}"
+
+        # k at 0 stays clamped
+        result = handle_key("k", result, profile, tmux_session=None)
+        assert result.browser_index == 0, f"Expected browser_index clamped at 0, got {result.browser_index}"
+
+
+def test_add_project_mode_enter_on_subdir_navigates_into_it() -> None:
+    """Enter on a subdirectory navigates into it and rescans."""
+    import tempfile, os
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        subdir = os.path.join(tmpdir, "myproject")
+        os.makedirs(subdir)
+        profile = _make_profile(projects=[], root=tmpdir)
+        state = SidebarState(
+            mode=SidebarMode.ADD_PROJECT,
+            browser_path=Path(tmpdir),
+            browser_index=0,
+            browser_entries=["myproject"],
+        )
+        result = handle_key("\r", state, profile, tmux_session=None)
+        assert result.browser_path == Path(subdir), (
+            f"Expected browser_path={subdir}, got {result.browser_path}"
+        )
+        assert result.browser_index == 0, "browser_index should reset to 0 after navigating in"
+        assert result.mode == SidebarMode.ADD_PROJECT, "Should remain in ADD_PROJECT mode"
+
+
+def test_add_project_mode_enter_on_dotdot_navigates_up() -> None:
+    """Enter on '..' navigates up to parent, not above profile.root."""
+    import tempfile, os
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        subdir = os.path.join(tmpdir, "level1")
+        os.makedirs(subdir)
+        profile = _make_profile(projects=[], root=tmpdir)
+        # Start inside subdir; '..' is at index 0 (first entry)
+        state = SidebarState(
+            mode=SidebarMode.ADD_PROJECT,
+            browser_path=Path(subdir),
+            browser_index=0,
+            browser_entries=[],
+        )
+        result = handle_key("\r", state, profile, tmux_session=None)
+        assert result.browser_path == Path(tmpdir), (
+            f"Expected browser_path={tmpdir} after '..', got {result.browser_path}"
+        )
+        assert result.browser_index == 0
+
+
+def test_add_project_mode_dotdot_cannot_go_above_root() -> None:
+    """Enter on '..' at profile.root does nothing (no .. to navigate to)."""
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        profile = _make_profile(projects=[], root=tmpdir)
+        # At root: no '..' entry, so pressing Enter on the only subdir would navigate in.
+        # This test verifies the root boundary when state is at root.
+        state = SidebarState(
+            mode=SidebarMode.ADD_PROJECT,
+            browser_path=Path(tmpdir),
+            browser_index=0,
+            browser_entries=[],
+        )
+        # No '..' at root, so j/k has 0 entries; pressing Enter shouldn't do anything harmful.
+        result = handle_key("\r", state, profile, tmux_session=None)
+        assert result.browser_path == Path(tmpdir), (
+            "browser_path should not change when no entries at root"
+        )
+
+
+def test_add_project_mode_a_key_adds_project_and_returns() -> None:
+    """'a' key in ADD_PROJECT mode adds current directory as project and returns to PROJECT_LIST."""
+    import tempfile, os
+    from unittest.mock import patch
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        subdir = os.path.join(tmpdir, "myproject")
+        os.makedirs(subdir)
+        profile = _make_profile(projects=[], root=tmpdir)
+        state = SidebarState(
+            mode=SidebarMode.ADD_PROJECT,
+            browser_path=Path(subdir),
+            browser_index=0,
+            browser_entries=[],
+        )
+
+        mock_config = type("Config", (), {
+            "profiles": [profile],
+            "schema_version": 1,
+            "agents": [],
+        })()
+
+        with patch("hq.sidebar.load_config", return_value=mock_config) as mock_load, \
+             patch("hq.sidebar.save_config") as mock_save, \
+             patch("hq.sidebar.add_project") as mock_add:
+            result = handle_key("a", state, profile, tmux_session=None)
+
+        assert result.mode == SidebarMode.PROJECT_LIST, (
+            f"Expected PROJECT_LIST after adding project, got {result.mode}"
+        )
+        assert result.browser_path is None, "browser_path should be cleared after adding"
+        # Profile in-memory should have the new project
+        assert len(profile.projects) == 1, (
+            f"Profile should have 1 project after adding, got {len(profile.projects)}"
+        )
+        assert profile.projects[0].name == "myproject"
+        assert profile.projects[0].path == "myproject"
+
+
+def test_add_project_mode_a_key_skips_already_registered_folder() -> None:
+    """'a' on an already-registered project folder does nothing."""
+    import tempfile, os
+    from unittest.mock import patch
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        subdir = os.path.join(tmpdir, "myproject")
+        os.makedirs(subdir)
+        profile = _make_profile(
+            projects=[{"name": "myproject", "path": "myproject"}],
+            root=tmpdir,
+        )
+        state = SidebarState(
+            mode=SidebarMode.ADD_PROJECT,
+            browser_path=Path(subdir),
+            browser_index=0,
+            browser_entries=[],
+        )
+
+        with patch("hq.sidebar.load_config") as mock_load, \
+             patch("hq.sidebar.save_config") as mock_save, \
+             patch("hq.sidebar.add_project") as mock_add:
+            result = handle_key("a", state, profile, tmux_session=None)
+
+        # Should not have called add_project
+        mock_add.assert_not_called()
+        # Should remain in ADD_PROJECT mode (or at least not crash)
+        # State can stay in ADD_PROJECT since nothing happened
+        assert len(profile.projects) == 1, "No new project should be added"
+
+
+def test_add_project_mode_already_registered_shown_as_added() -> None:
+    """Directories already registered as projects are marked '(added)' in the browser."""
+    import tempfile, os
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        subdir = os.path.join(tmpdir, "myproject")
+        os.makedirs(subdir)
+        profile = _make_profile(
+            projects=[{"name": "myproject", "path": "myproject"}],
+            root=tmpdir,
+        )
+        state = SidebarState(
+            mode=SidebarMode.ADD_PROJECT,
+            browser_path=Path(tmpdir),
+            browser_index=0,
+            browser_entries=["myproject"],
+        )
+        output = _render_to_str(profile, state)
+        assert "(added)" in output, (
+            f"Expected '(added)' suffix for registered project in browser:\n{output}"
+        )
+
+
+def test_scan_directories_returns_sorted_subdirs() -> None:
+    """_scan_directories returns sorted subdirectory names, excluding hidden dirs."""
+    import tempfile, os
+    from hq.sidebar import _scan_directories
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        os.makedirs(os.path.join(tmpdir, "zebra"))
+        os.makedirs(os.path.join(tmpdir, "alpha"))
+        os.makedirs(os.path.join(tmpdir, ".hidden"))
+        # Create a file (should not be included)
+        open(os.path.join(tmpdir, "file.txt"), "w").close()
+
+        profile = _make_profile(projects=[], root=tmpdir)
+        result = _scan_directories(Path(tmpdir), profile)
+
+        assert result == ["alpha", "zebra"], (
+            f"Expected sorted dirs without hidden: {result}"
+        )
+        assert ".hidden" not in result, "Hidden directories should be excluded"
+
+
+def test_scan_directories_handles_permission_error() -> None:
+    """_scan_directories skips unreadable directories gracefully."""
+    from unittest.mock import patch, MagicMock
+    from hq.sidebar import _scan_directories
+
+    profile = _make_profile(projects=[])
+
+    mock_path = MagicMock(spec=Path)
+    mock_path.iterdir.side_effect = PermissionError("access denied")
+
+    result = _scan_directories(mock_path, profile)
+    assert result == [], f"Expected empty list on PermissionError, got {result}"
+
+
+def test_add_project_mode_only_shows_directories() -> None:
+    """Folder browser only shows directories, not files."""
+    import tempfile, os
+    from hq.sidebar import _scan_directories
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        os.makedirs(os.path.join(tmpdir, "adir"))
+        open(os.path.join(tmpdir, "afile.txt"), "w").close()
+        open(os.path.join(tmpdir, "another.py"), "w").close()
+
+        profile = _make_profile(projects=[], root=tmpdir)
+        result = _scan_directories(Path(tmpdir), profile)
+
+        assert "adir" in result
+        assert "afile.txt" not in result
+        assert "another.py" not in result
