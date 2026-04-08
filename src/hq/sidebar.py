@@ -21,8 +21,8 @@ from rich.text import Text
 from rich.tree import Tree
 
 from hq.agents import build_agent_command
-from hq.config import load_config
-from hq.models import Profile
+from hq.config import add_project, load_config, save_config
+from hq.models import Profile, Project
 from hq.sessions import SessionInfo, get_session_topic, list_sessions
 from hq.status import AgentStatus, BADGE, StatusPoller, get_other_profile_summaries
 
@@ -46,6 +46,7 @@ class SidebarMode(Enum):
     PROJECT_LIST = auto()  # Flat project list (Phase 2 baseline behavior)
     PROJECT_MENU = auto()  # Inline "New session / Resume session" menu
     RESUME_LIST = auto()   # Session resume list for a project
+    ADD_PROJECT = auto()   # Inline folder browser for adding a new project
 
 
 @dataclass
@@ -58,6 +59,9 @@ class SidebarState:
     active_windows: dict[str, str] = field(default_factory=dict)  # window_name -> project_name
     agent_statuses: dict[str, "AgentStatus"] = field(default_factory=dict)  # window_name -> AgentStatus
     session_labels: dict[str, str] = field(default_factory=dict)  # window_name -> display label
+    browser_path: Path | None = None       # current directory being browsed (absolute)
+    browser_index: int = 0                 # selected item in folder list
+    browser_entries: list[str] = field(default_factory=list)  # cached directory listing
 
 
 # ---------------------------------------------------------------------------
@@ -74,6 +78,7 @@ def _build_flat_items(
     Each item is a tuple of (type, value):
       ("project", project_index) — a project row
       ("session", window_name)  — a session node nested under a project
+      ("add_project", -1)       — the [+] Add project sentinel (always last)
     """
     items: list[tuple[str, int | str]] = []
     for i, proj in enumerate(profile.projects):
@@ -81,6 +86,7 @@ def _build_flat_items(
         for wname, pname in active_windows.items():
             if pname == proj.name:
                 items.append(("session", wname))
+    items.append(("add_project", -1))
     return items
 
 
@@ -148,6 +154,8 @@ def render_sidebar(profile: Profile, state: SidebarState | int) -> RenderableTyp
             _render_project_menu(tree, profile, _state)
         elif _state.mode == SidebarMode.RESUME_LIST:
             _render_resume_list(tree, profile, _state)
+        elif _state.mode == SidebarMode.ADD_PROJECT:
+            _render_add_project(tree, profile, _state)
 
     # Cross-profile footer (D-09, D-10)
     footer_lines: list[Text] = []
@@ -276,6 +284,13 @@ def _render_project_list(
         if project_node is not None:
             project_node.add(session_label)  # type: ignore[attr-defined]
 
+    # Render the [+] Add project sentinel row at the bottom
+    add_project_flat_idx = len(flat) - 1  # always the last item
+    if state.project_index == add_project_flat_idx:
+        tree.add("[bold]> [+] Add project[/bold]")
+    else:
+        tree.add("[dim]  [+] Add project[/dim]")
+
 
 def _render_project_menu(
     tree: Tree,
@@ -320,6 +335,77 @@ def _render_resume_list(
                     proj_node.add(entry)
         else:
             tree.add(f"  {proj.name}")
+
+
+def _scan_directories(path: Path, profile: Profile) -> list[str]:
+    """Return sorted subdirectory names at ``path``, excluding hidden directories.
+
+    Handles PermissionError gracefully by returning an empty list.
+    Only directories (not files) are included.
+    Hidden directories (names starting with '.') are excluded.
+    """
+    try:
+        entries = [
+            entry.name
+            for entry in path.iterdir()
+            if entry.is_dir() and not entry.name.startswith(".")
+        ]
+        return sorted(entries)
+    except PermissionError:
+        return []
+
+
+def _render_add_project(
+    tree: Tree,
+    profile: Profile,
+    state: SidebarState,
+) -> None:
+    """Render ADD_PROJECT mode: inline folder browser for selecting a new project directory."""
+    browser_path = state.browser_path
+    if browser_path is None:
+        return
+
+    root_path = Path(profile.root).expanduser().resolve()
+
+    # Header: show current path relative to profile.root
+    try:
+        rel = browser_path.relative_to(root_path)
+        display_path = f"./{rel}" if str(rel) != "." else "."
+    except ValueError:
+        display_path = str(browser_path)
+    tree.add(f"[dim]Browsing: {display_path}[/dim]")
+
+    # Build display entries: optional '..' + subdirectories
+    at_root = browser_path.resolve() == root_path
+    display_entries: list[str] = []
+    if not at_root:
+        display_entries.append("..")
+    display_entries.extend(state.browser_entries)
+
+    # Registered project paths (relative strings) for marking already-added dirs
+    registered_paths = {proj.path for proj in profile.projects}
+
+    for i, entry in enumerate(display_entries):
+        is_selected = i == state.browser_index
+        if entry == "..":
+            label = "[bold]> ..[/bold]" if is_selected else "[dim]  ..[/dim]"
+        else:
+            # Check if this directory is already a registered project
+            try:
+                entry_abs = browser_path / entry
+                entry_rel = str(entry_abs.relative_to(root_path))
+            except ValueError:
+                entry_rel = entry
+            already_added = entry_rel in registered_paths
+            suffix = " [dim](added)[/dim]" if already_added else ""
+            if is_selected:
+                label = f"[bold]> {entry}[/bold]{suffix}"
+            else:
+                label = f"[dim]  {entry}[/dim]{suffix}"
+        tree.add(label)
+
+    # Hint line
+    tree.add("[dim]Enter=open  a=add here  Esc=cancel[/dim]")
 
 
 def _format_resume_entry(info: SessionInfo, selected: bool) -> str:
@@ -380,6 +466,13 @@ def handle_key(
                                 break
                         except Exception:
                             pass
+                elif item_type == "add_project":
+                    # Transition to ADD_PROJECT folder browser mode
+                    root_path = Path(profile.root).expanduser().resolve()
+                    state.mode = SidebarMode.ADD_PROJECT
+                    state.browser_path = root_path
+                    state.browser_entries = _scan_directories(root_path, profile)
+                    state.browser_index = 0
 
     elif state.mode == SidebarMode.PROJECT_MENU:
         if key in ("j", readchar.key.DOWN):
@@ -432,6 +525,94 @@ def handle_key(
                     info = sessions[state.resume_index]
                     _launch_resume_session(state, proj, abs_path, info, tmux_session, profile)
                     state.mode = SidebarMode.PROJECT_LIST
+
+    elif state.mode == SidebarMode.ADD_PROJECT:
+        browser_path = state.browser_path
+        if browser_path is None:
+            return state
+
+        root_path = Path(profile.root).expanduser().resolve()
+        at_root = browser_path.resolve() == root_path
+
+        # Build the full display entries list (same logic as _render_add_project)
+        display_entries: list[str] = []
+        if not at_root:
+            display_entries.append("..")
+        display_entries.extend(state.browser_entries)
+
+        total_entries = len(display_entries)
+
+        if key in ("j", readchar.key.DOWN):
+            state.browser_index = min(state.browser_index + 1, max(0, total_entries - 1))
+
+        elif key in ("k", readchar.key.UP):
+            state.browser_index = max(state.browser_index - 1, 0)
+
+        elif key == readchar.key.ESC:
+            state.mode = SidebarMode.PROJECT_LIST
+            state.browser_path = None
+            state.browser_entries = []
+            state.browser_index = 0
+
+        elif key in ("\r", "\n"):
+            if total_entries > 0 and state.browser_index < total_entries:
+                selected_entry = display_entries[state.browser_index]
+                if selected_entry == "..":
+                    # Navigate up — but never above profile.root
+                    parent = browser_path.parent
+                    if parent != root_path.parent and browser_path != root_path:
+                        # Only go up if parent is at or below root_path
+                        try:
+                            parent.relative_to(root_path)
+                            # parent is inside root — allowed
+                            new_path = parent
+                        except ValueError:
+                            # parent is above root — clamp to root
+                            new_path = root_path
+                        state.browser_path = new_path
+                        state.browser_entries = _scan_directories(new_path, profile)
+                        state.browser_index = 0
+                    else:
+                        # Already at root or one level above — go to root at minimum
+                        state.browser_path = root_path
+                        state.browser_entries = _scan_directories(root_path, profile)
+                        state.browser_index = 0
+                else:
+                    # Navigate into the selected subdirectory
+                    new_path = browser_path / selected_entry
+                    state.browser_path = new_path
+                    state.browser_entries = _scan_directories(new_path, profile)
+                    state.browser_index = 0
+
+        elif key == "a":
+            # Accept current browser_path as a new project
+            # Check if already registered (by path relative to root)
+            try:
+                relative_path = browser_path.relative_to(root_path)
+            except ValueError:
+                # browser_path is not under root — do nothing
+                return state
+
+            rel_str = str(relative_path)
+            registered_paths = {proj.path for proj in profile.projects}
+
+            if rel_str not in registered_paths:
+                project_name = browser_path.name
+                new_project = Project(name=project_name, path=rel_str)
+                # Persist to config
+                try:
+                    config = load_config()
+                    add_project(config, profile.name, new_project)
+                    save_config(config)
+                except Exception:
+                    pass
+                # Update in-memory profile immediately
+                profile.projects.append(new_project)
+                # Return to project list
+                state.mode = SidebarMode.PROJECT_LIST
+                state.browser_path = None
+                state.browser_entries = []
+                state.browser_index = 0
 
     return state
 
