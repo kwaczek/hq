@@ -100,6 +100,38 @@ def _build_flat_items(
 # ---------------------------------------------------------------------------
 
 
+def _get_project_badge(
+    project_name: str,
+    active_windows: dict[str, str],
+    agent_statuses: dict[str, AgentStatus],
+) -> str:
+    """Return a Rich markup status badge for the project based on its sessions' statuses.
+
+    Priority: WORKING > IDLE > ERRORED. Returns "" if no sessions or all OFFLINE.
+    """
+    # Collect statuses for sessions belonging to this project
+    statuses = [
+        agent_statuses.get(wname, AgentStatus.OFFLINE)
+        for wname, pname in active_windows.items()
+        if pname == project_name
+    ]
+    if not statuses:
+        return ""
+
+    # Determine dominant status: WORKING > IDLE > ERRORED > OFFLINE
+    has_working = any(s == AgentStatus.WORKING for s in statuses)
+    has_idle = any(s == AgentStatus.IDLE for s in statuses)
+    has_errored = any(s == AgentStatus.ERRORED for s in statuses)
+
+    if has_working:
+        return BADGE[AgentStatus.WORKING]
+    elif has_idle:
+        return BADGE[AgentStatus.IDLE]
+    elif has_errored:
+        return BADGE[AgentStatus.ERRORED]
+    return ""
+
+
 def _build_status_summary(agent_statuses: dict[str, AgentStatus]) -> str:
     """Build compact status count string: '  (3: 2● 1○)' per D-07.
 
@@ -197,14 +229,27 @@ def render_sidebar(profile: Profile, state: SidebarState | int) -> RenderableTyp
             )
             footer_lines.append(Text.from_markup(f"[dim]{line}[/dim]"))
 
-    # Help footer — updated for Phase 3 to include Esc  back (per UI-SPEC Copywriting Contract)
-    footer = Text(
-        "j/k  navigate   Enter  select   r  rename   n  name   Esc  back   q  quit",
-        style="dim",
-    )
+    # Help footer — multi-line readable layout with key groups
+    help_text = Text()
+    help_text.append("  j/k", style="bold")
+    help_text.append("  navigate   ", style="dim")
+    help_text.append("Enter", style="bold")
+    help_text.append("  select\n", style="dim")
+    help_text.append("  r", style="bold")
+    help_text.append("    rename     ", style="dim")
+    help_text.append("n", style="bold")
+    help_text.append("      name\n", style="dim")
+    help_text.append("  Esc", style="bold")
+    help_text.append("  back       ", style="dim")
+    help_text.append("q", style="bold")
+    help_text.append("      quit", style="dim")
+    footer = Panel(help_text, border_style="dim", padding=(0, 1))
 
     # Sidebar panel wrapping the tree
     sidebar_panel = Panel(tree, border_style="dim")
+
+    # Help panel needs 5 lines: 3 text lines + 2 border lines
+    footer_size = 5
 
     # Build cross-profile footer panel if there are other profiles to show
     if footer_lines:
@@ -216,14 +261,14 @@ def render_sidebar(profile: Profile, state: SidebarState | int) -> RenderableTyp
         layout.split_column(
             Layout(sidebar_panel, name="tree", ratio=1),
             Layout(cross_profile_panel, name="cross_profile", size=len(footer_lines) + 2),
-            Layout(footer, name="footer", size=1),
+            Layout(footer, name="footer", size=footer_size),
         )
     else:
-        # Layout: tree panel at top (ratio=1), footer at bottom (size=1)
+        # Layout: tree panel at top (ratio=1), footer at bottom
         layout = Layout()
         layout.split_column(
             Layout(sidebar_panel, name="tree", ratio=1),
-            Layout(footer, name="footer", size=1),
+            Layout(footer, name="footer", size=footer_size),
         )
 
     return layout
@@ -246,14 +291,16 @@ def _render_rename_input(
             proj_idx = int(item_value)
             flat_idx = flat.index(("project", proj_idx))
             proj = profile.projects[proj_idx]
+            proj_badge = _get_project_badge(proj.name, state.active_windows, state.agent_statuses)
+            badge_suffix = f" {proj_badge}" if proj_badge else ""
             if flat_idx == rename_flat_idx and state.rename_target and state.rename_target.startswith("project:"):
                 label = f"[bold]> \\[renaming: {state.rename_buffer}|][/bold]"
             else:
                 is_selected = state.project_index == flat_idx
                 if is_selected:
-                    label = f"[bold]> {proj.name}[/bold]"
+                    label = f"[bold]> {proj.name}[/bold]{badge_suffix}"
                 else:
-                    label = f"[bold]  {proj.name}[/bold]"
+                    label = f"[bold]  {proj.name}[/bold]{badge_suffix}"
             node = tree.add(label)
             project_nodes[proj_idx] = node
 
@@ -312,10 +359,12 @@ def _render_project_list(
             flat_idx = flat.index(("project", proj_idx))
             proj = profile.projects[proj_idx]
             is_selected = state.project_index == flat_idx
+            proj_badge = _get_project_badge(proj.name, state.active_windows, state.agent_statuses)
+            badge_suffix = f" {proj_badge}" if proj_badge else ""
             if is_selected:
-                label = f"[bold]> {proj.name}[/bold]"
+                label = f"[bold]> {proj.name}[/bold]{badge_suffix}"
             else:
-                label = f"[bold]  {proj.name}[/bold]"
+                label = f"[bold]  {proj.name}[/bold]{badge_suffix}"
             node = tree.add(label)
             project_nodes[proj_idx] = node
 
@@ -368,8 +417,10 @@ def _render_project_menu(
     menu_items = ["New session", "Resume session"]
     for i, proj in enumerate(profile.projects):
         is_selected = state.project_index == i
+        proj_badge = _get_project_badge(proj.name, state.active_windows, state.agent_statuses)
+        badge_suffix = f" {proj_badge}" if proj_badge else ""
         if is_selected:
-            label = f"[bold]> {proj.name}[/bold]"
+            label = f"[bold]> {proj.name}[/bold]{badge_suffix}"
             proj_node = tree.add(label)
             for mi, menu_label in enumerate(menu_items):
                 if mi == state.menu_index:
@@ -377,7 +428,7 @@ def _render_project_menu(
                 else:
                     proj_node.add(f"[dim]  {menu_label}[/dim]")
         else:
-            tree.add(f"[bold]  {proj.name}[/bold]")
+            tree.add(f"[bold]  {proj.name}[/bold]{badge_suffix}")
 
 
 def _render_resume_list(
@@ -388,8 +439,10 @@ def _render_resume_list(
     """Render RESUME_LIST mode: project list with session entries under selected project."""
     for i, proj in enumerate(profile.projects):
         is_selected = state.project_index == i
+        proj_badge = _get_project_badge(proj.name, state.active_windows, state.agent_statuses)
+        badge_suffix = f" {proj_badge}" if proj_badge else ""
         if is_selected:
-            label = f"[bold]> {proj.name}[/bold]"
+            label = f"[bold]> {proj.name}[/bold]{badge_suffix}"
             proj_node = tree.add(label)
             sessions = state.sessions.get(proj.name, [])
             if not sessions:
@@ -401,7 +454,7 @@ def _render_resume_list(
                     entry = _format_resume_entry(info, is_sess_selected)
                     proj_node.add(entry)
         else:
-            tree.add(f"[bold]  {proj.name}[/bold]")
+            tree.add(f"[bold]  {proj.name}[/bold]{badge_suffix}")
 
 
 def _scan_directories(path: Path, profile: Profile) -> list[str]:

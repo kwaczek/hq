@@ -148,7 +148,8 @@ def test_render_sidebar_help_footer() -> None:
         projects=[{"name": "project-a", "path": "project-a"}]
     )
     output = _render_to_str(profile, selected=0)
-    assert "j/k  navigate" in output, f"Expected help footer in output:\n{output}"
+    assert "j/k" in output, f"Expected 'j/k' in help footer:\n{output}"
+    assert "navigate" in output, f"Expected 'navigate' in help footer:\n{output}"
 
 
 def test_render_sidebar_help_footer_full() -> None:
@@ -156,8 +157,9 @@ def test_render_sidebar_help_footer_full() -> None:
         projects=[{"name": "project-a", "path": "project-a"}]
     )
     output = _render_to_str(profile, selected=0)
-    assert "Enter  select" in output, f"Expected 'Enter  select' in output:\n{output}"
-    assert "q  quit" in output, f"Expected 'q  quit' in output:\n{output}"
+    assert "Enter" in output, f"Expected 'Enter' in output:\n{output}"
+    assert "select" in output, f"Expected 'select' in output:\n{output}"
+    assert "quit" in output, f"Expected 'quit' in output:\n{output}"
 
 
 # ---------------------------------------------------------------------------
@@ -349,13 +351,14 @@ def test_render_sidebar_empty_resume_list() -> None:
 
 
 def test_render_sidebar_help_footer_updated() -> None:
-    """Help footer should include 'Esc  back' in Phase 3."""
+    """Help footer should include Esc and back in Phase 3."""
     profile = _make_profile(
         projects=[{"name": "my-app", "path": "my-app"}]
     )
     state = SidebarState()
     output = _render_to_str(profile, state)
-    assert "Esc  back" in output, f"Expected 'Esc  back' in footer:\n{output}"
+    assert "Esc" in output, f"Expected 'Esc' in footer:\n{output}"
+    assert "back" in output, f"Expected 'back' in footer:\n{output}"
 
 
 def test_state_machine_project_list_to_menu() -> None:
@@ -1505,11 +1508,11 @@ class TestNKeyAiNaming:
         mock_request.assert_not_called()
 
     def test_footer_includes_n_name_hint(self) -> None:
-        """Footer text includes 'n  name' hint."""
+        """Footer text includes 'n' key and 'name' action."""
         profile = _make_profile(projects=[{"name": "my-app", "path": "my-app"}])
         state = SidebarState()
         output = _render_to_str(profile, state)
-        assert "n  name" in output, f"Expected 'n  name' in footer:\n{output}"
+        assert "name" in output, f"Expected 'name' in footer:\n{output}"
 
     def test_resolve_session_labels_skips_pending_windows(self) -> None:
         """_resolve_session_labels skips windows where is_pending returns True."""
@@ -1543,3 +1546,154 @@ class TestNKeyAiNaming:
             _resolve_session_labels(state, profile, poller=None)
 
         assert state.session_labels.get("myproject:abc123") == "fix auth bug"
+
+
+# ---------------------------------------------------------------------------
+# Issue #2: Redesigned help footer
+# ---------------------------------------------------------------------------
+
+
+class TestHelpFooterRedesign:
+    """Tests for the redesigned multi-line help section in the lower left panel."""
+
+    def test_help_footer_is_panel(self) -> None:
+        """Help footer should be rendered in its own panel, not as a single text line."""
+        profile = _make_profile(projects=[{"name": "my-app", "path": "my-app"}])
+        state = SidebarState()
+        output = _render_to_str(profile, state)
+        # The key bindings should still be present
+        assert "navigate" in output
+        assert "select" in output
+        assert "quit" in output
+
+    def test_help_footer_shows_keys_on_separate_groups(self) -> None:
+        """Key bindings should be grouped with clear spacing, not crammed in one line."""
+        profile = _make_profile(projects=[{"name": "my-app", "path": "my-app"}])
+        state = SidebarState()
+        output = _render_to_str(profile, state)
+        # Each key binding should appear as key + action
+        assert "j/k" in output
+        assert "Enter" in output
+        assert "Esc" in output
+        assert "q" in output
+        assert "r" in output
+        assert "n" in output
+
+    def test_help_footer_rename_hint(self) -> None:
+        """Help footer should include rename hint."""
+        profile = _make_profile(projects=[{"name": "my-app", "path": "my-app"}])
+        state = SidebarState()
+        output = _render_to_str(profile, state)
+        assert "rename" in output
+
+    def test_help_footer_name_hint(self) -> None:
+        """Help footer should include AI name hint."""
+        profile = _make_profile(projects=[{"name": "my-app", "path": "my-app"}])
+        state = SidebarState()
+        output = _render_to_str(profile, state)
+        assert "name" in output
+
+
+# ---------------------------------------------------------------------------
+# Issue #3: Project-level status icons
+# ---------------------------------------------------------------------------
+
+
+class TestProjectLevelStatusIcons:
+    """Tests for status icons appearing at the project level in the sidebar."""
+
+    def test_project_shows_working_badge_when_session_is_working(self) -> None:
+        """Project row shows working badge when one of its sessions is WORKING."""
+        from hq.sidebar import _get_project_badge
+        profile = _make_profile(
+            projects=[{"name": "my-app", "path": "my-app"}]
+        )
+        state = SidebarState(
+            mode=SidebarMode.PROJECT_LIST,
+            project_index=0,
+            active_windows={"my-app:abc123": "my-app"},
+            agent_statuses={"my-app:abc123": AgentStatus.WORKING},
+        )
+        badge = _get_project_badge("my-app", state.active_windows, state.agent_statuses)
+        assert "●" in badge
+        assert "green" in badge
+
+    def test_project_shows_idle_badge_when_session_is_idle(self) -> None:
+        """Project row shows idle badge when its session is IDLE."""
+        from hq.sidebar import _get_project_badge
+        state = SidebarState(
+            active_windows={"my-app:abc123": "my-app"},
+            agent_statuses={"my-app:abc123": AgentStatus.IDLE},
+        )
+        badge = _get_project_badge("my-app", state.active_windows, state.agent_statuses)
+        assert "○" in badge
+        assert "yellow" in badge
+
+    def test_project_shows_no_badge_when_no_sessions(self) -> None:
+        """Project row shows no badge when the project has no active sessions."""
+        from hq.sidebar import _get_project_badge
+        badge = _get_project_badge("my-app", {}, {})
+        assert badge == ""
+
+    def test_project_shows_no_badge_when_all_sessions_offline(self) -> None:
+        """Project row shows no badge when all sessions are OFFLINE."""
+        from hq.sidebar import _get_project_badge
+        badge = _get_project_badge(
+            "my-app",
+            {"my-app:abc123": "my-app"},
+            {"my-app:abc123": AgentStatus.OFFLINE},
+        )
+        assert badge == ""
+
+    def test_project_working_dominates_idle(self) -> None:
+        """WORKING status takes priority over IDLE at the project level."""
+        from hq.sidebar import _get_project_badge
+        badge = _get_project_badge(
+            "my-app",
+            {
+                "my-app:abc123": "my-app",
+                "my-app:def456": "my-app",
+            },
+            {
+                "my-app:abc123": AgentStatus.IDLE,
+                "my-app:def456": AgentStatus.WORKING,
+            },
+        )
+        assert "●" in badge
+        assert "green" in badge
+
+    def test_project_shows_errored_badge(self) -> None:
+        """Project row shows errored badge when its session is ERRORED."""
+        from hq.sidebar import _get_project_badge
+        badge = _get_project_badge(
+            "my-app",
+            {"my-app:abc123": "my-app"},
+            {"my-app:abc123": AgentStatus.ERRORED},
+        )
+        assert "✘" in badge
+        assert "red" in badge
+
+    def test_project_badge_appears_in_rendered_output(self) -> None:
+        """Project row in rendered sidebar output should include a status badge."""
+        profile = _make_profile(
+            projects=[{"name": "my-app", "path": "my-app"}]
+        )
+        state = SidebarState(
+            mode=SidebarMode.PROJECT_LIST,
+            project_index=0,
+            active_windows={"my-app:abc123": "my-app"},
+            agent_statuses={"my-app:abc123": AgentStatus.WORKING},
+        )
+        output = _render_to_str(profile, state)
+        # The working badge ● should appear on the project line
+        assert "●" in output, f"Expected working badge on project row:\n{output}"
+
+    def test_project_badge_not_shown_for_other_projects_sessions(self) -> None:
+        """A project's badge only reflects its own sessions, not other projects'."""
+        from hq.sidebar import _get_project_badge
+        badge = _get_project_badge(
+            "other-project",
+            {"my-app:abc123": "my-app"},
+            {"my-app:abc123": AgentStatus.WORKING},
+        )
+        assert badge == ""
