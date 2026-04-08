@@ -88,7 +88,7 @@ class SidebarState:
 # Marquee / truncation helpers
 # ---------------------------------------------------------------------------
 
-MARQUEE_MAX_LEN = 50
+MARQUEE_MAX_LEN = 35
 MARQUEE_PAUSE_TICKS = 3  # Pause at start/end before scrolling
 
 
