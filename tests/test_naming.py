@@ -418,3 +418,75 @@ class TestRunClaudeNaming:
                 result = _run_claude_naming("context")
         assert result is not None
         assert len(result) == 50
+
+
+# ---------------------------------------------------------------------------
+# save_session_labels / load_session_labels persistence
+# ---------------------------------------------------------------------------
+
+
+class TestSessionLabelPersistence:
+    def test_round_trip_with_manual_labels(self, tmp_path: Path) -> None:
+        """Manual labels are preserved through save/load cycle."""
+        labels_file = tmp_path / "session_labels.json"
+        with patch.object(naming, "_LABELS_FILE", labels_file):
+            from hq.naming import load_session_labels, save_session_labels
+            save_session_labels(
+                {"win:a": "my task", "win:b": "last msg"},
+                {"win:a"},
+            )
+            loaded_labels, loaded_manual = load_session_labels()
+        assert loaded_labels == {"win:a": "my task", "win:b": "last msg"}
+        assert loaded_manual == {"win:a"}
+
+    def test_auto_resolved_labels_not_manual_after_reload(self, tmp_path: Path) -> None:
+        """Auto-resolved labels are saved but not marked manual on reload."""
+        labels_file = tmp_path / "session_labels.json"
+        with patch.object(naming, "_LABELS_FILE", labels_file):
+            from hq.naming import load_session_labels, save_session_labels
+            save_session_labels(
+                {"win:a": "manual name", "win:b": "auto resolved"},
+                {"win:a"},  # only win:a is manual
+            )
+            _, loaded_manual = load_session_labels()
+        assert "win:a" in loaded_manual
+        assert "win:b" not in loaded_manual
+
+    def test_migration_from_old_flat_format(self, tmp_path: Path) -> None:
+        """Old flat-dict format is migrated: all labels treated as manual."""
+        labels_file = tmp_path / "session_labels.json"
+        labels_file.write_text(json.dumps({"win:a": "old label", "win:b": "other"}))
+        with patch.object(naming, "_LABELS_FILE", labels_file):
+            from hq.naming import load_session_labels
+            loaded_labels, loaded_manual = load_session_labels()
+        assert loaded_labels == {"win:a": "old label", "win:b": "other"}
+        assert loaded_manual == {"win:a", "win:b"}
+
+    def test_load_returns_empty_for_missing_file(self, tmp_path: Path) -> None:
+        """Returns empty structures when file does not exist."""
+        labels_file = tmp_path / "nonexistent.json"
+        with patch.object(naming, "_LABELS_FILE", labels_file):
+            from hq.naming import load_session_labels
+            labels, manual = load_session_labels()
+        assert labels == {}
+        assert manual == set()
+
+    def test_save_none_manual_labels_defaults_to_all(self, tmp_path: Path) -> None:
+        """When manual_labels=None, all labels are saved as manual."""
+        labels_file = tmp_path / "session_labels.json"
+        with patch.object(naming, "_LABELS_FILE", labels_file):
+            from hq.naming import load_session_labels, save_session_labels
+            save_session_labels({"win:a": "label"}, None)
+            _, loaded_manual = load_session_labels()
+        assert loaded_manual == {"win:a"}
+
+    def test_stale_manual_labels_pruned_on_save(self, tmp_path: Path) -> None:
+        """Manual labels for windows no longer in labels dict are not saved."""
+        labels_file = tmp_path / "session_labels.json"
+        with patch.object(naming, "_LABELS_FILE", labels_file):
+            from hq.naming import load_session_labels, save_session_labels
+            # win:gone is in manual_labels but not in labels
+            save_session_labels({"win:a": "label"}, {"win:a", "win:gone"})
+            _, loaded_manual = load_session_labels()
+        assert loaded_manual == {"win:a"}
+        assert "win:gone" not in loaded_manual

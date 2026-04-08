@@ -22,21 +22,47 @@ _pending_names: dict[str, Future] = {}  # type: ignore[type-arg]
 _LABELS_FILE = Path.home() / ".config" / "hq" / "session_labels.json"
 
 
-def load_session_labels() -> dict[str, str]:
-    """Load persisted session labels from disk."""
+def load_session_labels() -> tuple[dict[str, str], set[str]]:
+    """Load persisted session labels and manual flags from disk.
+
+    Returns (labels_dict, manual_set). The manual_set contains window names
+    whose labels were explicitly set by the user (R rename) or AI naming (N),
+    and should not be overwritten by last-message polling.
+
+    Handles migration from the old flat-dict format (all labels treated as manual).
+    """
     try:
         if _LABELS_FILE.exists():
-            return json.loads(_LABELS_FILE.read_text())
+            data = json.loads(_LABELS_FILE.read_text())
+            if isinstance(data, dict) and "labels" in data:
+                labels = data.get("labels", {})
+                manual = set(data.get("manual_labels", []))
+                return labels, manual
+            # Migration: old flat-dict format — treat all as manual
+            if isinstance(data, dict):
+                return data, set(data.keys())
     except (json.JSONDecodeError, OSError):
         pass
-    return {}
+    return {}, set()
 
 
-def save_session_labels(labels: dict[str, str]) -> None:
-    """Persist session labels to disk."""
+def save_session_labels(labels: dict[str, str], manual_labels: set[str] | None = None) -> None:
+    """Persist session labels and manual flags to disk.
+
+    Args:
+        labels: All session labels (manual + auto-resolved).
+        manual_labels: Window names with manually set labels. If None,
+            all labels are assumed manual (backward compat).
+    """
     try:
         _LABELS_FILE.parent.mkdir(parents=True, exist_ok=True)
-        _LABELS_FILE.write_text(json.dumps(labels, indent=2))
+        if manual_labels is None:
+            manual_labels = set(labels.keys())
+        data = {
+            "labels": labels,
+            "manual_labels": sorted(manual_labels & set(labels.keys())),
+        }
+        _LABELS_FILE.write_text(json.dumps(data, indent=2))
     except OSError:
         pass
 
@@ -166,7 +192,7 @@ def collect_ai_names(state: SidebarState) -> None:
             if label is not None and window_name not in state.manual_labels:
                 state.session_labels[window_name] = label
                 state.manual_labels.add(window_name)
-                save_session_labels(state.session_labels)
+                save_session_labels(state.session_labels, state.manual_labels)
         except Exception:
             pass  # silently skip on error
 

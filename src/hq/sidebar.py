@@ -946,7 +946,7 @@ def _apply_rename(state: "SidebarState", profile: "Profile") -> None:
         window_name = target[len("session:"):]
         state.session_labels[window_name] = new_name
         state.manual_labels.add(window_name)
-        save_session_labels(state.session_labels)
+        save_session_labels(state.session_labels, state.manual_labels)
 
     elif target.startswith("project:"):
         proj_idx = int(target[len("project:"):])
@@ -2059,7 +2059,7 @@ def _prune_dead_windows(
         changed = True
 
     if changed:
-        save_session_labels(state.session_labels)
+        save_session_labels(state.session_labels, state.manual_labels)
 
 
 def _prune_dead_agents(
@@ -2305,11 +2305,12 @@ def run_sidebar(profile: Profile, *, all_profiles: list[Profile] | None = None) 
         if tmux_session is not None:
             _rebuild_active_windows(state, profile, tmux_session)
 
-    # Load persisted session labels
-    saved_labels = load_session_labels()
+    # Load persisted session labels (manual flags preserved across restarts)
+    saved_labels, saved_manual = load_session_labels()
     for wname in state.active_windows:
         if wname in saved_labels:
             state.session_labels[wname] = saved_labels[wname]
+        if wname in saved_manual:
             state.manual_labels.add(wname)
 
     # Initialize status poller (D-01)
@@ -2383,6 +2384,8 @@ def run_sidebar(profile: Profile, *, all_profiles: list[Profile] | None = None) 
                 live.update(render_sidebar(profile, state))
     finally:
         termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
+        # Persist labels on quit so manual names survive restarts
+        save_session_labels(state.session_labels, state.manual_labels)
 
 
 def _rebuild_active_windows_multi(
