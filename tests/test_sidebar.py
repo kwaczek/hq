@@ -2159,6 +2159,15 @@ class TestHelpFooterRedesign:
         output = _render_to_str(profile, state)
         assert "name" in output
 
+    def test_help_footer_arrow_keys(self) -> None:
+        """Help footer should show arrow key bindings for navigation and level switching."""
+        profile = _make_profile(projects=[{"name": "my-app", "path": "my-app"}])
+        state = SidebarState()
+        output = _render_to_str(profile, state)
+        assert "↑↓" in output
+        assert "←→" in output
+        assert "level" in output
+
 
 # ---------------------------------------------------------------------------
 # Issue #3: Project-level status icons
