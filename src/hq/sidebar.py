@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import select
+import subprocess
 import sys
 import termios
 import time
@@ -527,6 +528,42 @@ def _apply_rename(state: "SidebarState", profile: "Profile") -> None:
 
 
 # ---------------------------------------------------------------------------
+# iTerm2 pane focus helper
+# ---------------------------------------------------------------------------
+
+
+def _focus_right_pane() -> None:
+    """Switch iTerm2 focus from the sidebar (left pane) to the tmux pane (right).
+
+    Uses AppleScript via osascript to tell iTerm2 to select the next pane.
+    Runs asynchronously (Popen) so it doesn't block the sidebar event loop.
+    No-op if osascript is unavailable.
+    """
+    try:
+        subprocess.Popen(  # noqa: S603, S607
+            [
+                "osascript",
+                "-e",
+                (
+                    'tell application "iTerm2"\n'
+                    "  tell current tab of current window\n"
+                    "    set theIndex to index of current session\n"
+                    "    set theSessions to sessions\n"
+                    "    if theIndex < (count of theSessions) then\n"
+                    "      select (item (theIndex + 1) of theSessions)\n"
+                    "    end if\n"
+                    "  end tell\n"
+                    "end tell"
+                ),
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except FileNotFoundError:
+        pass  # osascript not available — no-op
+
+
+# ---------------------------------------------------------------------------
 # State machine keyboard handler (extracted for testability)
 # ---------------------------------------------------------------------------
 
@@ -572,6 +609,7 @@ def handle_key(
                                 break
                         except Exception:
                             pass
+                    _focus_right_pane()
                 elif item_type == "add_project":
                     # Transition to ADD_PROJECT folder browser mode
                     root_path = Path(profile.root).expanduser().resolve()

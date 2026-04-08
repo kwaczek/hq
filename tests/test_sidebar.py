@@ -1543,3 +1543,111 @@ class TestNKeyAiNaming:
             _resolve_session_labels(state, profile, poller=None)
 
         assert state.session_labels.get("myproject:abc123") == "fix auth bug"
+
+
+# ---------------------------------------------------------------------------
+# Issue #5: Enter key focuses tmux terminal from sidebar
+# ---------------------------------------------------------------------------
+
+
+class TestEnterFocusesRightPane:
+    """Tests for Enter key focusing the right tmux pane."""
+
+    def test_enter_on_session_calls_focus_right_pane(self):
+        """Pressing Enter on a session row calls _focus_right_pane."""
+        from unittest.mock import patch, MagicMock
+
+        profile = _make_profile(projects=[{"name": "myproj", "path": "myproj"}])
+        state = SidebarState(
+            mode=SidebarMode.PROJECT_LIST,
+            project_index=1,  # session at flat index 1
+            active_windows={"myproj:abc123": "myproj"},
+        )
+        with patch("hq.sidebar._focus_right_pane") as mock_focus:
+            handle_key("\r", state, profile, tmux_session=None)
+        mock_focus.assert_called_once()
+
+    def test_enter_on_project_does_not_focus_right_pane(self):
+        """Pressing Enter on a project row goes to menu, does NOT focus right pane."""
+        from unittest.mock import patch
+
+        profile = _make_profile(projects=[{"name": "myproj", "path": "myproj"}])
+        state = SidebarState(
+            mode=SidebarMode.PROJECT_LIST,
+            project_index=0,  # project row
+        )
+        with patch("hq.sidebar._focus_right_pane") as mock_focus:
+            handle_key("\r", state, profile, tmux_session=None)
+        mock_focus.assert_not_called()
+
+    def test_focus_right_pane_uses_osascript(self):
+        """_focus_right_pane calls osascript with iTerm2 AppleScript."""
+        from unittest.mock import patch, ANY
+        from hq.sidebar import _focus_right_pane
+
+        with patch("hq.sidebar.subprocess.Popen") as mock_popen:
+            _focus_right_pane()
+        mock_popen.assert_called_once()
+        args = mock_popen.call_args[0][0]
+        assert args[0] == "osascript"
+        assert "iTerm2" in args[2]
+
+    def test_focus_right_pane_handles_missing_osascript(self):
+        """_focus_right_pane is a no-op when osascript is not found."""
+        from unittest.mock import patch
+        from hq.sidebar import _focus_right_pane
+
+        with patch("hq.sidebar.subprocess.Popen", side_effect=FileNotFoundError):
+            _focus_right_pane()  # should not raise
+
+
+# ---------------------------------------------------------------------------
+# Issue #6: Rename input pre-fills with current name
+# ---------------------------------------------------------------------------
+
+
+class TestRenamePrefill:
+    """Verify rename input is pre-filled with the current name."""
+
+    def test_rename_project_prefills_current_name(self):
+        """Pressing 'r' on a project pre-fills rename_buffer with the project name."""
+        profile = _make_profile(projects=[{"name": "my-project", "path": "my-project"}])
+        state = SidebarState(project_index=0)
+        state = handle_key("r", state, profile)
+        assert state.mode == SidebarMode.RENAME_INPUT
+        assert state.rename_buffer == "my-project"
+
+    def test_rename_session_prefills_label(self):
+        """Pressing 'r' on a session with a label pre-fills rename_buffer with that label."""
+        profile = _make_profile(projects=[{"name": "myproj", "path": "myproj"}])
+        state = SidebarState(
+            project_index=1,
+            active_windows={"myproj:abc123": "myproj"},
+            session_labels={"myproj:abc123": "Fix auth bug"},
+        )
+        state = handle_key("r", state, profile)
+        assert state.mode == SidebarMode.RENAME_INPUT
+        assert state.rename_buffer == "Fix auth bug"
+
+    def test_rename_session_prefills_window_name_when_no_label(self):
+        """Pressing 'r' on a session without a label pre-fills with the window name."""
+        profile = _make_profile(projects=[{"name": "myproj", "path": "myproj"}])
+        state = SidebarState(
+            project_index=1,
+            active_windows={"myproj:abc123": "myproj"},
+        )
+        state = handle_key("r", state, profile)
+        assert state.mode == SidebarMode.RENAME_INPUT
+        assert state.rename_buffer == "myproj:abc123"
+
+    def test_rename_rendering_shows_prefilled_text(self):
+        """The rename input field renders the pre-filled text with cursor."""
+        profile = _make_profile(projects=[{"name": "my-project", "path": "my-project"}])
+        state = SidebarState(
+            mode=SidebarMode.RENAME_INPUT,
+            project_index=0,
+            rename_buffer="my-project",
+            rename_target="project:0",
+        )
+        output = _render_to_str(profile, state)
+        assert "renaming: my-project|" in output
