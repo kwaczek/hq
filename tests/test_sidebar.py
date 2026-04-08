@@ -11,6 +11,8 @@ from rich.console import Console
 from hq.models import Profile, Project
 from hq.sessions import SessionInfo
 from hq.sidebar import (
+    MARQUEE_MAX_LEN,
+    MARQUEE_PAUSE_TICKS,
     RICH_COLOR_MAP,
     SidebarMode,
     SidebarState,
@@ -21,6 +23,7 @@ from hq.sidebar import (
     _render_rename_input,
     _resolve_session_labels,
     handle_key,
+    marquee_text,
     render_sidebar,
     rich_color,
 )
@@ -379,12 +382,11 @@ def test_state_machine_project_list_to_menu() -> None:
 
 
 def test_state_machine_project_list_to_menu_with_sessions_offset() -> None:
-    """Enter on a non-first project remaps flat index to project index before entering PROJECT_MENU.
+    """Enter on a project uses project_index directly (hierarchical navigation).
 
-    Regression test: when preceding projects have active sessions, a project's flat-list
-    index is higher than its profile.projects index. Without the remap, _render_project_menu
-    compares state.project_index (flat) against enumerate(profile.projects) (project),
-    showing the wrong project's menu or nothing at all.
+    With hierarchical navigation, project_index always refers to the actual
+    profile.projects index. Sessions are navigated at nav_level=1, not mixed
+    into the flat list.
     """
     profile = _make_profile(
         projects=[
@@ -394,50 +396,34 @@ def test_state_machine_project_list_to_menu_with_sessions_offset() -> None:
             {"name": "prod", "path": "prod"},
         ]
     )
-    # Three projects have active sessions — flat list becomes:
-    # 0: ("project", 0)  gladly
-    # 1: ("session",  "win-gladly")
-    # 2: ("project", 1)  sql          <- flat index 2, project index 1
-    # 3: ("session",  "win-sql")
-    # 4: ("project", 2)  gooddata     <- flat index 4, project index 2
-    # 5: ("session",  "win-gooddata")
-    # 6: ("project", 3)  prod         <- flat index 6, project index 3
-    # 7: ("add_project", -1)
     active_windows = {
         "win-gladly": "gladly",
         "win-sql": "sql",
         "win-gooddata": "gooddata",
     }
 
-    # Navigate to sql (flat index 2)
-    state = SidebarState(mode=SidebarMode.PROJECT_LIST, project_index=2, active_windows=active_windows)
+    # Navigate to sql (project_index=1 directly)
+    state = SidebarState(mode=SidebarMode.PROJECT_LIST, project_index=1, active_windows=active_windows)
     result = handle_key("\r", state, profile, tmux_session=None)
     assert result.mode == SidebarMode.PROJECT_MENU
-    assert result.project_index == 1, (
-        f"project_index should be remapped to 1 (sql's profile.projects index), got {result.project_index}"
-    )
-    # Verify the rendered output shows sql's menu, not gooddata's
+    assert result.project_index == 1
     output = _render_to_str(profile, result)
     assert "> sql" in output, f"Expected sql to be selected in menu:\n{output}"
     assert "New session" in output
 
-    # Navigate to gooddata (flat index 4)
-    state = SidebarState(mode=SidebarMode.PROJECT_LIST, project_index=4, active_windows=active_windows)
+    # Navigate to gooddata (project_index=2 directly)
+    state = SidebarState(mode=SidebarMode.PROJECT_LIST, project_index=2, active_windows=active_windows)
     result = handle_key("\r", state, profile, tmux_session=None)
     assert result.mode == SidebarMode.PROJECT_MENU
-    assert result.project_index == 2, (
-        f"project_index should be remapped to 2 (gooddata's profile.projects index), got {result.project_index}"
-    )
+    assert result.project_index == 2
     output = _render_to_str(profile, result)
     assert "> gooddata" in output, f"Expected gooddata to be selected in menu:\n{output}"
 
-    # Navigate to prod (flat index 6, no session)
-    state = SidebarState(mode=SidebarMode.PROJECT_LIST, project_index=6, active_windows=active_windows)
+    # Navigate to prod (project_index=3 directly)
+    state = SidebarState(mode=SidebarMode.PROJECT_LIST, project_index=3, active_windows=active_windows)
     result = handle_key("\r", state, profile, tmux_session=None)
     assert result.mode == SidebarMode.PROJECT_MENU
-    assert result.project_index == 3, (
-        f"project_index should be remapped to 3 (prod's profile.projects index), got {result.project_index}"
-    )
+    assert result.project_index == 3
     output = _render_to_str(profile, result)
     assert "> prod" in output, f"Expected prod to be selected in menu:\n{output}"
 
@@ -1245,7 +1231,9 @@ class TestRenameEntry:
     def test_r_on_session_enters_rename_with_label(self):
         profile = _make_profile(projects=[{"name": "myproj", "path": "myproj"}])
         state = SidebarState(
-            project_index=1,  # session is at flat index 1
+            project_index=0,
+            nav_level=1,       # session level
+            session_index=0,   # first session
             active_windows={"myproj:abc123": "myproj"},
             session_labels={"myproj:abc123": "Fix login bug"},
         )
@@ -1257,7 +1245,9 @@ class TestRenameEntry:
     def test_r_on_session_without_label_uses_window_name(self):
         profile = _make_profile(projects=[{"name": "myproj", "path": "myproj"}])
         state = SidebarState(
-            project_index=1,
+            project_index=0,
+            nav_level=1,       # session level
+            session_index=0,   # first session
             active_windows={"myproj:abc123": "myproj"},
         )
         state = handle_key("r", state, profile)
@@ -1266,7 +1256,8 @@ class TestRenameEntry:
 
     def test_r_on_add_project_does_nothing(self):
         profile = _make_profile(projects=[{"name": "myproj", "path": "myproj"}])
-        state = SidebarState(project_index=1)  # flat idx 1 = add_project (no sessions)
+        # project_index=1 with 1 project = add_project button
+        state = SidebarState(project_index=1)
         state = handle_key("r", state, profile)
         assert state.mode == SidebarMode.PROJECT_LIST
 
@@ -1455,7 +1446,9 @@ class TestNKeyAiNaming:
         )
         state = SidebarState(
             mode=SidebarMode.PROJECT_LIST,
-            project_index=1,  # flat index 1 = session under myproject
+            project_index=0,   # project index
+            nav_level=1,       # session level
+            session_index=0,   # first session
             active_windows={"myproject:abc123": "myproject"},
         )
 
@@ -2191,3 +2184,703 @@ class TestProjectLevelStatusIcons:
             {"my-app:abc123": AgentStatus.WORKING},
         )
         assert badge == ""
+
+
+# ---------------------------------------------------------------------------
+# Hierarchical navigation (Issue #1)
+# ---------------------------------------------------------------------------
+
+
+class TestHierarchicalNavigation:
+    """Tests for hierarchical left/right and up/down navigation."""
+
+    def test_sidebar_state_has_nav_level_and_session_index(self):
+        """SidebarState has nav_level and session_index fields."""
+        state = SidebarState()
+        assert state.nav_level == 0
+        assert state.session_index == 0
+
+    def test_up_down_at_project_level_skips_sessions(self):
+        """j/k at nav_level=0 moves between projects only, not into sessions."""
+        profile = _make_profile(
+            projects=[
+                {"name": "proj-a", "path": "proj-a"},
+                {"name": "proj-b", "path": "proj-b"},
+            ]
+        )
+        state = SidebarState(
+            project_index=0,
+            active_windows={"proj-a:abc": "proj-a", "proj-b:def": "proj-b"},
+        )
+        # j moves to proj-b (index 1), not into proj-a's session
+        result = handle_key("j", state, profile)
+        assert result.project_index == 1
+        assert result.nav_level == 0
+
+    def test_right_enters_session_level(self):
+        """Right arrow / 'l' drills into sessions of the current project."""
+        import readchar as rc
+
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}]
+        )
+        state = SidebarState(
+            project_index=0,
+            active_windows={"myproj:abc": "myproj"},
+        )
+        result = handle_key(rc.key.RIGHT, state, profile)
+        assert result.nav_level == 1
+        assert result.session_index == 0
+
+    def test_right_with_l_key_enters_session_level(self):
+        """'l' key also drills into sessions."""
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}]
+        )
+        state = SidebarState(
+            project_index=0,
+            active_windows={"myproj:abc": "myproj"},
+        )
+        result = handle_key("l", state, profile)
+        assert result.nav_level == 1
+        assert result.session_index == 0
+
+    def test_right_on_project_without_sessions_enters_add_session(self):
+        """Right on a project with no sessions enters session level at add_session button."""
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}]
+        )
+        state = SidebarState(project_index=0, active_windows={})
+        result = handle_key("l", state, profile)
+        assert result.nav_level == 1
+        assert result.session_index == 0  # pointing at add_session (no sessions, so index 0 = add_session)
+
+    def test_right_on_add_project_is_noop(self):
+        """Right on the add_project sentinel does nothing."""
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}]
+        )
+        state = SidebarState(project_index=1)  # add_project
+        result = handle_key("l", state, profile)
+        assert result.nav_level == 0
+
+    def test_left_returns_to_project_level(self):
+        """Left arrow / 'h' returns from session level to project level."""
+        import readchar as rc
+
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}]
+        )
+        state = SidebarState(
+            project_index=0,
+            nav_level=1,
+            session_index=0,
+            active_windows={"myproj:abc": "myproj"},
+        )
+        result = handle_key(rc.key.LEFT, state, profile)
+        assert result.nav_level == 0
+        assert result.session_index == 0
+
+    def test_left_with_h_key_returns_to_project_level(self):
+        """'h' key also returns to project level."""
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}]
+        )
+        state = SidebarState(
+            project_index=0,
+            nav_level=1,
+            session_index=0,
+            active_windows={"myproj:abc": "myproj"},
+        )
+        result = handle_key("h", state, profile)
+        assert result.nav_level == 0
+
+    def test_left_at_project_level_is_noop(self):
+        """Left at nav_level=0 does nothing."""
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}]
+        )
+        state = SidebarState(project_index=0, nav_level=0)
+        result = handle_key("h", state, profile)
+        assert result.nav_level == 0
+        assert result.project_index == 0
+
+    def test_up_down_at_session_level_navigates_sessions(self):
+        """j/k at nav_level=1 moves between sessions, not projects."""
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}]
+        )
+        state = SidebarState(
+            project_index=0,
+            nav_level=1,
+            session_index=0,
+            active_windows={"myproj:abc": "myproj", "myproj:def": "myproj"},
+        )
+        result = handle_key("j", state, profile)
+        assert result.session_index == 1
+        assert result.project_index == 0  # stays on same project
+
+        result = handle_key("k", result, profile)
+        assert result.session_index == 0
+
+    def test_session_level_j_reaches_add_session(self):
+        """j from last session moves to add_session button."""
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}]
+        )
+        state = SidebarState(
+            project_index=0,
+            nav_level=1,
+            session_index=0,
+            active_windows={"myproj:abc": "myproj"},
+        )
+        result = handle_key("j", state, profile)
+        assert result.session_index == 1  # 1 session, index 1 = add_session
+
+        # j again clamps at add_session
+        result = handle_key("j", result, profile)
+        assert result.session_index == 1
+
+    def test_session_level_k_clamps_at_first(self):
+        """k at session_index=0 stays clamped."""
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}]
+        )
+        state = SidebarState(
+            project_index=0,
+            nav_level=1,
+            session_index=0,
+            active_windows={"myproj:abc": "myproj"},
+        )
+        result = handle_key("k", state, profile)
+        assert result.session_index == 0
+
+    def test_enter_on_session_at_session_level(self):
+        """Enter at session level triggers tmux window select."""
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}]
+        )
+        state = SidebarState(
+            project_index=0,
+            nav_level=1,
+            session_index=0,
+            active_windows={"myproj:abc": "myproj"},
+        )
+        # Without tmux, it just doesn't crash
+        result = handle_key("\r", state, profile, tmux_session=None)
+        assert result.nav_level == 1  # stays at session level
+
+    def test_project_level_j_includes_add_project(self):
+        """j at project level can reach the add_project sentinel."""
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}]
+        )
+        state = SidebarState(project_index=0)
+        result = handle_key("j", state, profile)
+        assert result.project_index == 1  # add_project sentinel
+
+        # j again stays clamped at add_project
+        result = handle_key("j", result, profile)
+        assert result.project_index == 1
+
+    def test_render_shows_selected_session_bold(self):
+        """Session at nav_level=1 with matching session_index renders bold."""
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}]
+        )
+        state = SidebarState(
+            project_index=0,
+            nav_level=1,
+            session_index=0,
+            active_windows={"myproj:abc": "myproj"},
+        )
+        output = _render_to_str(profile, state)
+        assert "> myproj" in output  # project is also highlighted
+        assert "myproj:abc" in output
+
+    def test_footer_includes_h_l_level_hint(self):
+        """Footer text includes 'h/l' and 'level' hints."""
+        profile = _make_profile(projects=[{"name": "my-app", "path": "my-app"}])
+        state = SidebarState()
+        output = _render_to_str(profile, state)
+        assert "h/l" in output, f"Expected 'h/l' in footer:\n{output}"
+        assert "level" in output, f"Expected 'level' in footer:\n{output}"
+
+
+# ---------------------------------------------------------------------------
+# Add session / Add project action buttons (Issue #4)
+# ---------------------------------------------------------------------------
+
+
+class TestAddSessionButton:
+    """Tests for the [+] Add session button at session hierarchy level."""
+
+    def test_add_session_button_appears_at_session_level(self):
+        """'[+] Add session' appears when at session level."""
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}]
+        )
+        state = SidebarState(
+            project_index=0,
+            nav_level=1,
+            session_index=0,
+            active_windows={"myproj:abc": "myproj"},
+        )
+        output = _render_to_str(profile, state)
+        assert "[+] Add session" in output, (
+            f"Expected '[+] Add session' in output:\n{output}"
+        )
+
+    def test_add_session_button_not_shown_at_project_level(self):
+        """'[+] Add session' is NOT shown when at project level."""
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}]
+        )
+        state = SidebarState(
+            project_index=0,
+            nav_level=0,
+            active_windows={"myproj:abc": "myproj"},
+        )
+        output = _render_to_str(profile, state)
+        assert "[+] Add session" not in output, (
+            f"'[+] Add session' should not appear at project level:\n{output}"
+        )
+
+    def test_add_session_button_selected_shows_bold(self):
+        """When the add_session button is selected, it shows bold '>' prefix."""
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}]
+        )
+        state = SidebarState(
+            project_index=0,
+            nav_level=1,
+            session_index=1,  # 1 session at index 0, add_session at index 1
+            active_windows={"myproj:abc": "myproj"},
+        )
+        output = _render_to_str(profile, state)
+        assert "> [+] Add session" in output, (
+            f"Expected bold '> [+] Add session' when selected:\n{output}"
+        )
+
+    def test_add_session_button_with_no_sessions(self):
+        """'[+] Add session' button appears even when project has no sessions."""
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}]
+        )
+        state = SidebarState(
+            project_index=0,
+            nav_level=1,
+            session_index=0,  # 0 sessions, add_session at index 0
+            active_windows={},
+        )
+        output = _render_to_str(profile, state)
+        assert "[+] Add session" in output, (
+            f"Expected '[+] Add session' even with no sessions:\n{output}"
+        )
+
+    def test_enter_on_add_session_launches_new_session(self):
+        """Enter on '[+] Add session' triggers new session launch."""
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}]
+        )
+        state = SidebarState(
+            project_index=0,
+            nav_level=1,
+            session_index=0,  # no sessions, so index 0 = add_session
+            active_windows={},
+        )
+        # Without tmux, it should not crash
+        result = handle_key("\r", state, profile, tmux_session=None)
+        # Should stay in PROJECT_LIST mode (no tmux = _launch_new_session returns early)
+        assert result.mode == SidebarMode.PROJECT_LIST
+
+    def test_add_project_button_still_at_project_level(self):
+        """'[+] Add project' is still visible at project level."""
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}]
+        )
+        state = SidebarState(project_index=0, nav_level=0)
+        output = _render_to_str(profile, state)
+        assert "[+] Add project" in output
+
+
+# ---------------------------------------------------------------------------
+# Reorder via keyboard (Issue #7)
+# ---------------------------------------------------------------------------
+
+
+class TestReorderProjects:
+    """Tests for reordering projects with Shift+J/K."""
+
+    def test_shift_j_moves_project_down(self):
+        """Shift+J swaps the current project with the one below it."""
+        from unittest.mock import patch
+
+        profile = _make_profile(
+            projects=[
+                {"name": "alpha", "path": "alpha"},
+                {"name": "beta", "path": "beta"},
+                {"name": "gamma", "path": "gamma"},
+            ]
+        )
+        state = SidebarState(project_index=0, nav_level=0)
+
+        with patch("hq.sidebar.load_config"), patch("hq.sidebar.save_config"):
+            result = handle_key("J", state, profile)
+
+        assert result.project_index == 1
+        assert profile.projects[0].name == "beta"
+        assert profile.projects[1].name == "alpha"
+        assert profile.projects[2].name == "gamma"
+
+    def test_shift_k_moves_project_up(self):
+        """Shift+K swaps the current project with the one above it."""
+        from unittest.mock import patch
+
+        profile = _make_profile(
+            projects=[
+                {"name": "alpha", "path": "alpha"},
+                {"name": "beta", "path": "beta"},
+                {"name": "gamma", "path": "gamma"},
+            ]
+        )
+        state = SidebarState(project_index=2, nav_level=0)
+
+        with patch("hq.sidebar.load_config"), patch("hq.sidebar.save_config"):
+            result = handle_key("K", state, profile)
+
+        assert result.project_index == 1
+        assert profile.projects[0].name == "alpha"
+        assert profile.projects[1].name == "gamma"
+        assert profile.projects[2].name == "beta"
+
+    def test_shift_j_at_last_project_is_noop(self):
+        """Shift+J on the last project does nothing."""
+        profile = _make_profile(
+            projects=[
+                {"name": "alpha", "path": "alpha"},
+                {"name": "beta", "path": "beta"},
+            ]
+        )
+        state = SidebarState(project_index=1, nav_level=0)
+        result = handle_key("J", state, profile)
+        assert result.project_index == 1
+        assert profile.projects[0].name == "alpha"
+        assert profile.projects[1].name == "beta"
+
+    def test_shift_k_at_first_project_is_noop(self):
+        """Shift+K on the first project does nothing."""
+        profile = _make_profile(
+            projects=[
+                {"name": "alpha", "path": "alpha"},
+                {"name": "beta", "path": "beta"},
+            ]
+        )
+        state = SidebarState(project_index=0, nav_level=0)
+        result = handle_key("K", state, profile)
+        assert result.project_index == 0
+        assert profile.projects[0].name == "alpha"
+
+    def test_shift_j_on_add_project_is_noop(self):
+        """Shift+J on the add_project sentinel does nothing."""
+        profile = _make_profile(
+            projects=[{"name": "alpha", "path": "alpha"}]
+        )
+        state = SidebarState(project_index=1, nav_level=0)  # add_project
+        result = handle_key("J", state, profile)
+        assert result.project_index == 1
+
+
+class TestReorderSessions:
+    """Tests for reordering sessions with Shift+J/K at session level."""
+
+    def test_shift_j_moves_session_down(self):
+        """Shift+J at session level swaps sessions within their project."""
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}]
+        )
+        state = SidebarState(
+            project_index=0,
+            nav_level=1,
+            session_index=0,
+            active_windows={"myproj:aaa": "myproj", "myproj:bbb": "myproj"},
+        )
+        result = handle_key("J", state, profile)
+        assert result.session_index == 1
+        # Verify order changed
+        from hq.sidebar import _get_project_sessions
+        sessions = _get_project_sessions(profile, result.active_windows, 0)
+        assert sessions[0] == "myproj:bbb"
+        assert sessions[1] == "myproj:aaa"
+
+    def test_shift_k_moves_session_up(self):
+        """Shift+K at session level swaps sessions within their project."""
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}]
+        )
+        state = SidebarState(
+            project_index=0,
+            nav_level=1,
+            session_index=1,
+            active_windows={"myproj:aaa": "myproj", "myproj:bbb": "myproj"},
+        )
+        result = handle_key("K", state, profile)
+        assert result.session_index == 0
+        from hq.sidebar import _get_project_sessions
+        sessions = _get_project_sessions(profile, result.active_windows, 0)
+        assert sessions[0] == "myproj:bbb"
+        assert sessions[1] == "myproj:aaa"
+
+    def test_shift_j_at_last_session_is_noop(self):
+        """Shift+J on the last session does nothing."""
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}]
+        )
+        state = SidebarState(
+            project_index=0,
+            nav_level=1,
+            session_index=1,
+            active_windows={"myproj:aaa": "myproj", "myproj:bbb": "myproj"},
+        )
+        result = handle_key("J", state, profile)
+        assert result.session_index == 1  # unchanged
+        from hq.sidebar import _get_project_sessions
+        sessions = _get_project_sessions(profile, result.active_windows, 0)
+        assert sessions[0] == "myproj:aaa"  # unchanged
+
+    def test_shift_k_at_first_session_is_noop(self):
+        """Shift+K on the first session does nothing."""
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}]
+        )
+        state = SidebarState(
+            project_index=0,
+            nav_level=1,
+            session_index=0,
+            active_windows={"myproj:aaa": "myproj", "myproj:bbb": "myproj"},
+        )
+        result = handle_key("K", state, profile)
+        assert result.session_index == 0
+
+    def test_shift_j_on_add_session_is_noop(self):
+        """Shift+J on the add_session button does nothing."""
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}]
+        )
+        state = SidebarState(
+            project_index=0,
+            nav_level=1,
+            session_index=1,  # add_session (1 session at 0)
+            active_windows={"myproj:aaa": "myproj"},
+        )
+        result = handle_key("J", state, profile)
+        assert result.session_index == 1  # unchanged
+
+
+# ---------------------------------------------------------------------------
+# Marquee scrolling for long names (Issue #8)
+# ---------------------------------------------------------------------------
+
+
+class TestMarqueeText:
+    """Tests for the marquee_text function."""
+
+    def test_short_name_unchanged(self):
+        """Names shorter than max_len are returned unchanged."""
+        assert marquee_text("short", 0) == "short"
+        assert marquee_text("short", 100) == "short"
+
+    def test_exact_length_unchanged(self):
+        """Names exactly at max_len are returned unchanged."""
+        name = "x" * MARQUEE_MAX_LEN
+        assert marquee_text(name, 0) == name
+        assert marquee_text(name, 100) == name
+
+    def test_long_name_truncated_at_tick_zero(self):
+        """Long names at tick 0 show the first max_len characters."""
+        name = "A" * (MARQUEE_MAX_LEN + 10)
+        result = marquee_text(name, 0)
+        assert len(result) == MARQUEE_MAX_LEN
+        assert result == name[:MARQUEE_MAX_LEN]
+
+    def test_long_name_scrolls_after_pause(self):
+        """After MARQUEE_PAUSE_TICKS, the window starts scrolling."""
+        name = "A" * 5 + "B" * (MARQUEE_MAX_LEN + 5)
+        # At tick=MARQUEE_PAUSE_TICKS, offset should be 0 (still at start of scroll)
+        # At tick=MARQUEE_PAUSE_TICKS + 1, offset should be 1
+        result = marquee_text(name, MARQUEE_PAUSE_TICKS)
+        assert result == name[0:MARQUEE_MAX_LEN]
+
+        result = marquee_text(name, MARQUEE_PAUSE_TICKS + 1)
+        assert result == name[1:MARQUEE_MAX_LEN + 1]
+
+    def test_long_name_pauses_at_end(self):
+        """After scrolling to the end, the window pauses."""
+        overflow = 10
+        name = "x" * (MARQUEE_MAX_LEN + overflow)
+        # End of scroll: tick = MARQUEE_PAUSE_TICKS + overflow
+        end_tick = MARQUEE_PAUSE_TICKS + overflow
+        result = marquee_text(name, end_tick)
+        assert result == name[overflow:overflow + MARQUEE_MAX_LEN]
+
+        # During end pause: same position
+        result = marquee_text(name, end_tick + 1)
+        assert result == name[overflow:overflow + MARQUEE_MAX_LEN]
+
+    def test_long_name_wraps_around(self):
+        """After end pause, the marquee wraps back to start."""
+        overflow = 5
+        name = "A" * (MARQUEE_MAX_LEN + overflow)
+        cycle_len = MARQUEE_PAUSE_TICKS + overflow + MARQUEE_PAUSE_TICKS
+        # After one full cycle, should be back at start
+        result = marquee_text(name, cycle_len)
+        assert result == name[:MARQUEE_MAX_LEN]
+
+    def test_custom_max_len(self):
+        """marquee_text respects custom max_len parameter."""
+        name = "abcdefghij"  # 10 chars
+        result = marquee_text(name, 0, max_len=5)
+        assert result == "abcde"
+        assert len(result) == 5
+
+    def test_marquee_tick_field_exists(self):
+        """SidebarState has marquee_tick field defaulting to 0."""
+        state = SidebarState()
+        assert state.marquee_tick == 0
+
+    def test_render_truncates_long_project_name(self):
+        """Long project names are truncated in rendered output."""
+        long_name = "a-very-long-project-name-that-exceeds-fifty-characters-by-quite-a-bit"
+        assert len(long_name) > MARQUEE_MAX_LEN
+        profile = _make_profile(
+            projects=[{"name": long_name, "path": "proj"}]
+        )
+        state = SidebarState(project_index=0, marquee_tick=0)
+        output = _render_to_str(profile, state)
+        # Full name should NOT appear (it's truncated)
+        assert long_name not in output
+        # But the truncated portion should appear
+        assert long_name[:MARQUEE_MAX_LEN] in output
+
+    def test_render_shows_short_name_fully(self):
+        """Short project names appear in full."""
+        profile = _make_profile(
+            projects=[{"name": "short-proj", "path": "proj"}]
+        )
+        state = SidebarState(project_index=0, marquee_tick=0)
+        output = _render_to_str(profile, state)
+        assert "short-proj" in output
+
+
+# ---------------------------------------------------------------------------
+# Issue #5: Enter key focuses tmux terminal from sidebar
+# ---------------------------------------------------------------------------
+
+
+class TestEnterFocusesRightPane:
+    """Tests for Enter key focusing the right tmux pane."""
+
+    def test_enter_on_session_calls_focus_right_pane(self):
+        """Pressing Enter on a session row calls _focus_right_pane."""
+        from unittest.mock import patch, MagicMock
+
+        profile = _make_profile(projects=[{"name": "myproj", "path": "myproj"}])
+        state = SidebarState(
+            mode=SidebarMode.PROJECT_LIST,
+            project_index=0,
+            nav_level=1,
+            session_index=0,
+            active_windows={"myproj:abc123": "myproj"},
+        )
+        with patch("hq.sidebar._focus_right_pane") as mock_focus:
+            handle_key("\r", state, profile, tmux_session=None)
+        mock_focus.assert_called_once()
+
+    def test_enter_on_project_does_not_focus_right_pane(self):
+        """Pressing Enter on a project row goes to menu, does NOT focus right pane."""
+        from unittest.mock import patch
+
+        profile = _make_profile(projects=[{"name": "myproj", "path": "myproj"}])
+        state = SidebarState(
+            mode=SidebarMode.PROJECT_LIST,
+            project_index=0,
+        )
+        with patch("hq.sidebar._focus_right_pane") as mock_focus:
+            handle_key("\r", state, profile, tmux_session=None)
+        mock_focus.assert_not_called()
+
+    def test_focus_right_pane_uses_osascript(self):
+        """_focus_right_pane calls osascript with iTerm2 AppleScript."""
+        from unittest.mock import patch, ANY
+        from hq.sidebar import _focus_right_pane
+
+        with patch("hq.sidebar.subprocess.Popen") as mock_popen:
+            _focus_right_pane()
+        mock_popen.assert_called_once()
+        args = mock_popen.call_args[0][0]
+        assert args[0] == "osascript"
+        assert "iTerm2" in args[2]
+
+    def test_focus_right_pane_handles_missing_osascript(self):
+        """_focus_right_pane is a no-op when osascript is not found."""
+        from unittest.mock import patch
+        from hq.sidebar import _focus_right_pane
+
+        with patch("hq.sidebar.subprocess.Popen", side_effect=FileNotFoundError):
+            _focus_right_pane()  # should not raise
+
+
+# ---------------------------------------------------------------------------
+# Issue #6: Rename input pre-fills with current name
+# ---------------------------------------------------------------------------
+
+
+class TestRenamePrefill:
+    """Verify rename input is pre-filled with the current name."""
+
+    def test_rename_project_prefills_current_name(self):
+        """Pressing 'r' on a project pre-fills rename_buffer with the project name."""
+        profile = _make_profile(projects=[{"name": "my-project", "path": "my-project"}])
+        state = SidebarState(project_index=0)
+        state = handle_key("r", state, profile)
+        assert state.mode == SidebarMode.RENAME_INPUT
+        assert state.rename_buffer == "my-project"
+
+    def test_rename_session_prefills_label(self):
+        """Pressing 'r' on a session with a label pre-fills rename_buffer with that label."""
+        profile = _make_profile(projects=[{"name": "myproj", "path": "myproj"}])
+        state = SidebarState(
+            project_index=0,
+            nav_level=1,
+            session_index=0,
+            active_windows={"myproj:abc123": "myproj"},
+            session_labels={"myproj:abc123": "Fix auth bug"},
+        )
+        state = handle_key("r", state, profile)
+        assert state.mode == SidebarMode.RENAME_INPUT
+        assert state.rename_buffer == "Fix auth bug"
+
+    def test_rename_session_prefills_window_name_when_no_label(self):
+        """Pressing 'r' on a session without a label pre-fills with the window name."""
+        profile = _make_profile(projects=[{"name": "myproj", "path": "myproj"}])
+        state = SidebarState(
+            project_index=0,
+            nav_level=1,
+            session_index=0,
+            active_windows={"myproj:abc123": "myproj"},
+        )
+        state = handle_key("r", state, profile)
+        assert state.mode == SidebarMode.RENAME_INPUT
+        assert state.rename_buffer == "myproj:abc123"
+
+    def test_rename_rendering_shows_prefilled_text(self):
+        """The rename input field renders the pre-filled text with cursor."""
+        profile = _make_profile(projects=[{"name": "my-project", "path": "my-project"}])
+        state = SidebarState(
+            mode=SidebarMode.RENAME_INPUT,
+            project_index=0,
+            rename_buffer="my-project",
+            rename_target="project:0",
+        )
+        output = _render_to_str(profile, state)
+        assert "renaming: my-project|" in output
