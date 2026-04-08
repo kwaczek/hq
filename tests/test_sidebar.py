@@ -1301,7 +1301,7 @@ class TestRenameEntry:
         state = handle_key("r", state, profile)
         assert state.mode == SidebarMode.RENAME_INPUT
         assert state.rename_target == "project:0"
-        assert state.rename_buffer == "myproj"
+        assert state.rename_buffer == ""  # empty field per #6
 
     def test_r_on_session_enters_rename_with_label(self):
         profile = _make_profile(projects=[{"name": "myproj", "path": "myproj"}])
@@ -1315,7 +1315,7 @@ class TestRenameEntry:
         state = handle_key("r", state, profile)
         assert state.mode == SidebarMode.RENAME_INPUT
         assert state.rename_target == "session:myproj:abc123"
-        assert state.rename_buffer == "Fix login bug"
+        assert state.rename_buffer == ""  # empty field per #6
 
     def test_r_on_session_without_label_uses_window_name(self):
         profile = _make_profile(projects=[{"name": "myproj", "path": "myproj"}])
@@ -1327,7 +1327,7 @@ class TestRenameEntry:
         )
         state = handle_key("r", state, profile)
         assert state.mode == SidebarMode.RENAME_INPUT
-        assert state.rename_buffer == "myproj:abc123"
+        assert state.rename_buffer == ""  # empty field per #6
 
     def test_r_on_add_project_does_nothing(self):
         profile = _make_profile(projects=[{"name": "myproj", "path": "myproj"}])
@@ -2915,18 +2915,18 @@ class TestEnterFocusesRightPane:
 
 
 class TestRenamePrefill:
-    """Verify rename input is pre-filled with the current name."""
+    """Verify rename input starts with an empty buffer (#6)."""
 
-    def test_rename_project_prefills_current_name(self):
-        """Pressing 'r' on a project pre-fills rename_buffer with the project name."""
+    def test_rename_project_starts_empty(self):
+        """Pressing 'r' on a project gives an empty rename_buffer."""
         profile = _make_profile(projects=[{"name": "my-project", "path": "my-project"}])
         state = SidebarState(project_index=0)
         state = handle_key("r", state, profile)
         assert state.mode == SidebarMode.RENAME_INPUT
-        assert state.rename_buffer == "my-project"
+        assert state.rename_buffer == ""
 
-    def test_rename_session_prefills_label(self):
-        """Pressing 'r' on a session with a label pre-fills rename_buffer with that label."""
+    def test_rename_session_starts_empty(self):
+        """Pressing 'r' on a session with a label gives an empty rename_buffer."""
         profile = _make_profile(projects=[{"name": "myproj", "path": "myproj"}])
         state = SidebarState(
             project_index=0,
@@ -2937,10 +2937,10 @@ class TestRenamePrefill:
         )
         state = handle_key("r", state, profile)
         assert state.mode == SidebarMode.RENAME_INPUT
-        assert state.rename_buffer == "Fix auth bug"
+        assert state.rename_buffer == ""
 
-    def test_rename_session_prefills_window_name_when_no_label(self):
-        """Pressing 'r' on a session without a label pre-fills with the window name."""
+    def test_rename_session_without_label_starts_empty(self):
+        """Pressing 'r' on a session without a label gives an empty rename_buffer."""
         profile = _make_profile(projects=[{"name": "myproj", "path": "myproj"}])
         state = SidebarState(
             project_index=0,
@@ -2950,7 +2950,7 @@ class TestRenamePrefill:
         )
         state = handle_key("r", state, profile)
         assert state.mode == SidebarMode.RENAME_INPUT
-        assert state.rename_buffer == "myproj:abc123"
+        assert state.rename_buffer == ""
 
     def test_rename_rendering_shows_prefilled_text(self):
         """The rename input field renders the pre-filled text with cursor."""

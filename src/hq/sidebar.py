@@ -80,6 +80,8 @@ class SidebarState:
     active_profile_index: int = 0  # which profile the current selection belongs to
     multi_mode: bool = False       # True when showing all profiles in one sidebar
     tmux_sessions: dict[str, object] = field(default_factory=dict)  # profile_name -> libtmux Session
+    saved_project_index: int | None = None  # preserved project_index for restore on Escape
+    active_tmux_window: str | None = None   # window currently displayed in right tmux pane
 
 
 # ---------------------------------------------------------------------------
@@ -337,20 +339,22 @@ def render_sidebar(profile: Profile, state: SidebarState | int) -> RenderableTyp
             )
             footer_lines.append(Text.from_markup(f"[dim]{line}[/dim]"))
 
-    # Help footer — multi-line readable layout with key groups (includes h/l for hierarchy)
+    # Help footer — redesigned for clarity and spacing (#2)
     help_text = Text()
     help_text.append("  j/k", style="bold")
     help_text.append("  navigate   ", style="dim")
     help_text.append("h/l", style="bold")
-    help_text.append("  level\n", style="dim")
+    help_text.append("  level   ", style="dim")
+    help_text.append("J/K", style="bold")
+    help_text.append("  reorder\n", style="dim")
     help_text.append("  Enter", style="bold")
-    help_text.append("  select   ", style="dim")
-    help_text.append("r", style="bold")
-    help_text.append("    rename\n", style="dim")
-    help_text.append("  n", style="bold")
-    help_text.append("      name     ", style="dim")
+    help_text.append("  select     ", style="dim")
     help_text.append("Esc", style="bold")
     help_text.append("  back\n", style="dim")
+    help_text.append("  r", style="bold")
+    help_text.append("      rename     ", style="dim")
+    help_text.append("n", style="bold")
+    help_text.append("    AI name\n", style="dim")
     help_text.append("  q", style="bold")
     help_text.append("      quit", style="dim")
     footer = Panel(help_text, border_style="dim", padding=(0, 1))
@@ -719,6 +723,7 @@ def _render_project_list(
                 and state.project_index == proj_idx
                 and state.session_index == sess_i
             )
+            is_active_tmux = state.active_tmux_window == wname
             # Dead session grace period: dimmed with hourglass and countdown
             if wname in state.dead_since:
                 elapsed = time.monotonic() - state.dead_since[wname]
@@ -727,10 +732,14 @@ def _render_project_list(
                     session_label = f"[bold dim]\u23f3 {node_text} ({remaining}s)[/bold dim]"
                 else:
                     session_label = f"[dim]\u23f3 {node_text} ({remaining}s)[/dim]"
+            elif is_session_selected and is_active_tmux:
+                session_label = f"[bold cyan]▶[/bold cyan] [bold]{badge} {node_text}[/bold]"
+            elif is_active_tmux:
+                session_label = f"[cyan]▶[/cyan] {badge} {node_text}"
             elif is_session_selected:
                 session_label = f"[bold]{badge} {node_text}[/bold]"
             else:
-                session_label = f"{badge} {node_text}"
+                session_label = f"  {badge} {node_text}"
             project_node = project_nodes.get(proj_idx)
             if project_node is not None:
                 project_node.add(session_label)  # type: ignore[attr-defined]
@@ -1077,10 +1086,12 @@ def handle_key(
             if state.nav_level == 0:
                 if state.project_index < num_projects:
                     # Enter on a project -> PROJECT_MENU
+                    state.saved_project_index = state.project_index
                     state.mode = SidebarMode.PROJECT_MENU
                     state.menu_index = 0
                 elif state.project_index == num_projects:
                     # Enter on add_project -> ADD_PROJECT folder browser
+                    state.saved_project_index = state.project_index
                     root_path = Path(profile.root).expanduser().resolve()
                     state.mode = SidebarMode.ADD_PROJECT
                     state.browser_path = root_path
@@ -1094,6 +1105,11 @@ def handle_key(
                         proj = profile.projects[state.project_index]
                         abs_path = Path(profile.root) / proj.path
                         _launch_new_session(state, proj, abs_path, tmux_session, profile)
+                        _focus_right_pane()
+                        # Auto-focus: navigate to the newly created session
+                        new_sessions = _get_project_sessions(profile, state.active_windows, state.project_index)
+                        if new_sessions:
+                            state.session_index = len(new_sessions) - 1
                 elif state.session_index < len(sessions):
                     wname = sessions[state.session_index]
                     if wname in state.dead_since:
@@ -1110,8 +1126,10 @@ def handle_key(
                                 state.manual_labels.discard(wname)
                                 # Launch a fresh session
                                 _launch_new_session(state, proj, abs_path, tmux_session, profile)
+                                _focus_right_pane()
                     else:
                         # Enter on a live session -> switch tmux window
+                        state.active_tmux_window = wname
                         if tmux_session is not None:
                             try:
                                 wins = tmux_session.windows.filter(window_name=wname)
@@ -1127,13 +1145,15 @@ def handle_key(
                 sessions = _get_project_sessions(profile, state.active_windows, state.project_index)
                 if sessions and state.session_index < len(sessions):
                     wname = sessions[state.session_index]
+                    state.saved_project_index = state.project_index
                     state.rename_target = f"session:{wname}"
-                    state.rename_buffer = state.session_labels.get(wname, wname)
+                    state.rename_buffer = ""
                     state.mode = SidebarMode.RENAME_INPUT
             elif state.nav_level == 0 and state.project_index < num_projects:
                 proj_idx = state.project_index
+                state.saved_project_index = state.project_index
                 state.rename_target = f"project:{proj_idx}"
-                state.rename_buffer = profile.projects[proj_idx].name
+                state.rename_buffer = ""
                 state.mode = SidebarMode.RENAME_INPUT
 
         elif key == "n":
@@ -1203,10 +1223,13 @@ def handle_key(
 
     elif state.mode == SidebarMode.RENAME_INPUT:
         if key == readchar.key.ESC:
-            # Cancel rename
+            # Cancel rename — restore cursor position
             state.mode = SidebarMode.PROJECT_LIST
             state.rename_buffer = ""
             state.rename_target = None
+            if state.saved_project_index is not None:
+                state.project_index = state.saved_project_index
+                state.saved_project_index = None
         elif key in ("\r", "\n"):
             # Apply rename
             _apply_rename(state, profile)
@@ -1229,6 +1252,9 @@ def handle_key(
 
         elif key == readchar.key.ESC:
             state.mode = SidebarMode.PROJECT_LIST
+            if state.saved_project_index is not None:
+                state.project_index = state.saved_project_index
+                state.saved_project_index = None
 
         elif key in ("\r", "\n"):
             if state.project_index < len(profile.projects):
@@ -1238,6 +1264,11 @@ def handle_key(
                 if state.menu_index == 0:
                     # New session
                     _launch_new_session(state, proj, abs_path, tmux_session, profile)
+                    _focus_right_pane()
+                    # Auto-focus: navigate to new session
+                    state.nav_level = 1
+                    new_sessions = _get_project_sessions(profile, state.active_windows, state.project_index)
+                    state.session_index = len(new_sessions) - 1 if new_sessions else 0
                     state.mode = SidebarMode.PROJECT_LIST
 
                 elif state.menu_index == 1:
@@ -1270,6 +1301,11 @@ def handle_key(
                     abs_path = Path(profile.root) / proj.path
                     info = sessions[state.resume_index]
                     _launch_resume_session(state, proj, abs_path, info, tmux_session, profile)
+                    _focus_right_pane()
+                    # Auto-focus: navigate to resumed session
+                    state.nav_level = 1
+                    new_sessions = _get_project_sessions(profile, state.active_windows, state.project_index)
+                    state.session_index = len(new_sessions) - 1 if new_sessions else 0
                     state.mode = SidebarMode.PROJECT_LIST
 
     elif state.mode == SidebarMode.ADD_PROJECT:
@@ -1299,6 +1335,9 @@ def handle_key(
             state.browser_path = None
             state.browser_entries = []
             state.browser_index = 0
+            if state.saved_project_index is not None:
+                state.project_index = state.saved_project_index
+                state.saved_project_index = None
 
         elif key in ("\r", "\n"):
             if total_entries > 0 and state.browser_index < total_entries:
@@ -1713,6 +1752,7 @@ def _launch_new_session(
         )
         win.active_pane.send_keys(expanded, enter=True)
         state.active_windows[window_name] = proj.name  # type: ignore[attr-defined]
+        state.active_tmux_window = window_name
         win.select()  # auto-focus the new session in the right panel
     except Exception:
         pass
@@ -1742,6 +1782,7 @@ def _launch_resume_session(
         )
         win.active_pane.send_keys(resume_cmd, enter=True)
         state.active_windows[window_name] = proj.name  # type: ignore[attr-defined]
+        state.active_tmux_window = window_name
         win.select()  # auto-focus the resumed session in the right panel
     except Exception:
         pass
