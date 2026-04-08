@@ -716,3 +716,23 @@ def test_render_sidebar_no_static_circle_in_sidebar() -> None:
     )
     output = _render_to_str(profile, state)
     assert "◎" not in output, f"Static ◎ should be gone from all session nodes:\n{output}"
+
+
+# ---------------------------------------------------------------------------
+# Task 1 (260408-b2v): SidebarState.session_labels field
+# ---------------------------------------------------------------------------
+
+
+def test_sidebar_state_has_session_labels_field() -> None:
+    """SidebarState has session_labels field defaulting to empty dict."""
+    state = SidebarState()
+    assert hasattr(state, "session_labels")
+    assert state.session_labels == {}
+
+
+def test_sidebar_state_session_labels_instances_are_independent() -> None:
+    """Two SidebarState instances have independent session_labels dicts."""
+    state1 = SidebarState()
+    state2 = SidebarState()
+    state1.session_labels["my-app:abc123"] = "fix the bug"
+    assert "my-app:abc123" not in state2.session_labels

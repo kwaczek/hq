@@ -70,6 +70,7 @@ class SidebarState:
     sessions: dict[str, list] = field(default_factory=dict)  # project_name -> [SessionInfo]
     active_windows: dict[str, str] = field(default_factory=dict)  # window_name -> project_name
     agent_statuses: dict[str, "AgentStatus"] = field(default_factory=dict)  # window_name -> AgentStatus
+    session_labels: dict[str, str] = field(default_factory=dict)  # window_name -> display label
 
 
 # ---------------------------------------------------------------------------
