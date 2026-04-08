@@ -32,6 +32,9 @@ RICH_COLOR_MAP: dict[str, str] = {
     "orange": "rgb(255,165,0)",
 }
 
+# Grace period before auto-removing OFFLINE/ERRORED sessions from the sidebar
+DEAD_SESSION_TIMEOUT = 30.0
+
 
 def rich_color(color: str) -> str:
     """Map profile color name to Rich markup color."""
@@ -67,6 +70,7 @@ class SidebarState:
     rename_buffer: str = ""                # text being typed during rename
     rename_target: str | None = None       # "session:{window_name}" or "project:{flat_index}"
     manual_labels: set[str] = field(default_factory=set)  # window names with manually set labels
+    dead_since: dict[str, float] = field(default_factory=dict)  # window_name -> monotonic timestamp when first seen dead
     # Multi-profile mode fields
     profiles: list[Profile] = field(default_factory=list)  # all profiles (multi-mode)
     active_profile_index: int = 0  # which profile the current selection belongs to
@@ -1433,6 +1437,87 @@ def _prune_dead_windows(
         state.manual_labels.discard(wname)
 
 
+def _prune_dead_agents(
+    state: SidebarState,
+    tmux_session: object | None,
+) -> None:
+    """Auto-remove OFFLINE/ERRORED sessions after DEAD_SESSION_TIMEOUT grace period.
+
+    Unlike _prune_dead_windows (which handles tmux windows that vanished),
+    this handles tmux windows that still exist but whose agent process has died.
+    Tracks onset time in state.dead_since; removes after timeout; clears on recovery.
+    """
+    if tmux_session is None:
+        return
+    now = time.monotonic()
+    to_remove: list[str] = []
+    for window_name, status in list(state.agent_statuses.items()):
+        if status in (AgentStatus.OFFLINE, AgentStatus.ERRORED):
+            if window_name not in state.dead_since:
+                state.dead_since[window_name] = now
+            elif now - state.dead_since[window_name] >= DEAD_SESSION_TIMEOUT:
+                to_remove.append(window_name)
+        else:
+            # Session recovered (WORKING/IDLE) — stop tracking
+            state.dead_since.pop(window_name, None)
+
+    for window_name in to_remove:
+        # Kill the tmux window
+        try:
+            matches = tmux_session.windows.filter(window_name=window_name)  # type: ignore[attr-defined]
+            if matches:
+                matches[0].kill_window()
+        except Exception:
+            pass
+        # Clean up all state dicts
+        state.active_windows.pop(window_name, None)
+        state.agent_statuses.pop(window_name, None)
+        state.session_labels.pop(window_name, None)
+        state.manual_labels.discard(window_name)
+        state.dead_since.pop(window_name, None)
+
+
+def _prune_dead_agents_multi(
+    state: SidebarState,
+    profile_name: str,
+    tmux_session: object | None,
+) -> None:
+    """Auto-remove dead agents in multi-mode, operating on prefixed keys.
+
+    Same logic as _prune_dead_agents but only considers keys starting with
+    {profile_name}/ and strips the prefix when killing tmux windows.
+    """
+    if tmux_session is None:
+        return
+    prefix = f"{profile_name}/"
+    now = time.monotonic()
+    to_remove: list[str] = []
+    for wkey, status in list(state.agent_statuses.items()):
+        if not wkey.startswith(prefix):
+            continue
+        if status in (AgentStatus.OFFLINE, AgentStatus.ERRORED):
+            if wkey not in state.dead_since:
+                state.dead_since[wkey] = now
+            elif now - state.dead_since[wkey] >= DEAD_SESSION_TIMEOUT:
+                to_remove.append(wkey)
+        else:
+            state.dead_since.pop(wkey, None)
+
+    for wkey in to_remove:
+        bare_name = wkey[len(prefix):]
+        try:
+            matches = tmux_session.windows.filter(window_name=bare_name)  # type: ignore[attr-defined]
+            if matches:
+                matches[0].kill_window()
+        except Exception:
+            pass
+        state.active_windows.pop(wkey, None)
+        state.agent_statuses.pop(wkey, None)
+        state.session_labels.pop(wkey, None)
+        state.manual_labels.discard(wkey)
+        state.dead_since.pop(wkey, None)
+
+
 def _resolve_session_labels(
     state: SidebarState,
     profile: Profile,
@@ -1650,6 +1735,7 @@ def run_sidebar(profile: Profile, *, all_profiles: list[Profile] | None = None) 
                         _poll_multi_mode(state, all_profiles, poller)  # type: ignore[arg-type]
                     else:
                         state.agent_statuses = poller.poll(state.active_windows, tmux_session)
+                        _prune_dead_agents(state, tmux_session)
                         _resolve_session_labels(state, profile, poller)
                     collect_ai_names(state)
                     last_poll = now
@@ -1717,6 +1803,10 @@ def _poll_multi_mode(
         _resolve_session_labels_multi(state, prof, poller)
 
     state.agent_statuses = merged_statuses
+    # Prune dead agents across all profiles after statuses are merged
+    for prof in all_profiles:
+        ts = state.tmux_sessions.get(prof.name)
+        _prune_dead_agents_multi(state, prof.name, ts)
 
 
 def _prune_dead_windows_multi(
