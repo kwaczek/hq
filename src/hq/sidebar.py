@@ -362,6 +362,16 @@ def _render_project_list(
             if project_node is not None:
                 project_node.add(session_label)  # type: ignore[attr-defined]
 
+        # [+] Add session button at session level (only shown when at session level for this project)
+        if state.nav_level == 1 and state.project_index == proj_idx:
+            is_add_session_selected = state.session_index == len(sessions)
+            project_node = project_nodes.get(proj_idx)
+            if project_node is not None:
+                if is_add_session_selected:
+                    project_node.add("[bold]> [+] Add session[/bold]")  # type: ignore[attr-defined]
+                else:
+                    project_node.add("[dim]  [+] Add session[/dim]")  # type: ignore[attr-defined]
+
     # Render the [+] Add project sentinel row at the bottom
     if is_on_add_project:
         tree.add("[bold]> [+] Add project[/bold]")
@@ -563,9 +573,9 @@ def handle_key(
                 max_idx = num_projects  # add_project is at index num_projects
                 state.project_index = min(state.project_index + 1, max_idx)
             elif state.nav_level == 1:
-                # Navigate within sessions of the current project
+                # Navigate within sessions + add_session button
                 sessions = _get_project_sessions(profile, state.active_windows, state.project_index)
-                max_sess = max(0, len(sessions) - 1)
+                max_sess = len(sessions)  # add_session is at index len(sessions)
                 state.session_index = min(state.session_index + 1, max_sess)
 
         elif key in ("k", readchar.key.UP):
@@ -575,12 +585,10 @@ def handle_key(
                 state.session_index = max(state.session_index - 1, 0)
 
         elif key in ("l", readchar.key.RIGHT):
-            # Drill into sessions of the current project
+            # Drill into sessions of the current project (always available — add_session is always there)
             if state.nav_level == 0 and state.project_index < num_projects:
-                sessions = _get_project_sessions(profile, state.active_windows, state.project_index)
-                if sessions:
-                    state.nav_level = 1
-                    state.session_index = 0
+                state.nav_level = 1
+                state.session_index = 0
 
         elif key in ("h", readchar.key.LEFT):
             # Go back up to project level
@@ -602,9 +610,15 @@ def handle_key(
                     state.browser_entries = _scan_directories(root_path, profile)
                     state.browser_index = 0
             elif state.nav_level == 1:
-                # Enter on a session -> switch tmux window
                 sessions = _get_project_sessions(profile, state.active_windows, state.project_index)
-                if sessions and state.session_index < len(sessions):
+                if state.session_index == len(sessions):
+                    # Enter on add_session -> launch new session
+                    if state.project_index < num_projects:
+                        proj = profile.projects[state.project_index]
+                        abs_path = Path(profile.root) / proj.path
+                        _launch_new_session(state, proj, abs_path, tmux_session, profile)
+                elif state.session_index < len(sessions):
+                    # Enter on a session -> switch tmux window
                     wname = sessions[state.session_index]
                     if tmux_session is not None:
                         try:

@@ -1594,14 +1594,15 @@ class TestHierarchicalNavigation:
         assert result.nav_level == 1
         assert result.session_index == 0
 
-    def test_right_on_project_without_sessions_is_noop(self):
-        """Right on a project with no sessions does nothing."""
+    def test_right_on_project_without_sessions_enters_add_session(self):
+        """Right on a project with no sessions enters session level at add_session button."""
         profile = _make_profile(
             projects=[{"name": "myproj", "path": "myproj"}]
         )
         state = SidebarState(project_index=0, active_windows={})
         result = handle_key("l", state, profile)
-        assert result.nav_level == 0
+        assert result.nav_level == 1
+        assert result.session_index == 0  # pointing at add_session (no sessions, so index 0 = add_session)
 
     def test_right_on_add_project_is_noop(self):
         """Right on the add_project sentinel does nothing."""
@@ -1671,8 +1672,8 @@ class TestHierarchicalNavigation:
         result = handle_key("k", result, profile)
         assert result.session_index == 0
 
-    def test_session_level_j_clamps_at_last(self):
-        """j at the last session stays clamped."""
+    def test_session_level_j_reaches_add_session(self):
+        """j from last session moves to add_session button."""
         profile = _make_profile(
             projects=[{"name": "myproj", "path": "myproj"}]
         )
@@ -1683,7 +1684,11 @@ class TestHierarchicalNavigation:
             active_windows={"myproj:abc": "myproj"},
         )
         result = handle_key("j", state, profile)
-        assert result.session_index == 0  # only 1 session, stays at 0
+        assert result.session_index == 1  # 1 session, index 1 = add_session
+
+        # j again clamps at add_session
+        result = handle_key("j", result, profile)
+        assert result.session_index == 1
 
     def test_session_level_k_clamps_at_first(self):
         """k at session_index=0 stays clamped."""
@@ -1748,3 +1753,100 @@ class TestHierarchicalNavigation:
         state = SidebarState()
         output = _render_to_str(profile, state)
         assert "h/l level" in output, f"Expected 'h/l level' in footer:\n{output}"
+
+
+# ---------------------------------------------------------------------------
+# Add session / Add project action buttons (Issue #4)
+# ---------------------------------------------------------------------------
+
+
+class TestAddSessionButton:
+    """Tests for the [+] Add session button at session hierarchy level."""
+
+    def test_add_session_button_appears_at_session_level(self):
+        """'[+] Add session' appears when at session level."""
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}]
+        )
+        state = SidebarState(
+            project_index=0,
+            nav_level=1,
+            session_index=0,
+            active_windows={"myproj:abc": "myproj"},
+        )
+        output = _render_to_str(profile, state)
+        assert "[+] Add session" in output, (
+            f"Expected '[+] Add session' in output:\n{output}"
+        )
+
+    def test_add_session_button_not_shown_at_project_level(self):
+        """'[+] Add session' is NOT shown when at project level."""
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}]
+        )
+        state = SidebarState(
+            project_index=0,
+            nav_level=0,
+            active_windows={"myproj:abc": "myproj"},
+        )
+        output = _render_to_str(profile, state)
+        assert "[+] Add session" not in output, (
+            f"'[+] Add session' should not appear at project level:\n{output}"
+        )
+
+    def test_add_session_button_selected_shows_bold(self):
+        """When the add_session button is selected, it shows bold '>' prefix."""
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}]
+        )
+        state = SidebarState(
+            project_index=0,
+            nav_level=1,
+            session_index=1,  # 1 session at index 0, add_session at index 1
+            active_windows={"myproj:abc": "myproj"},
+        )
+        output = _render_to_str(profile, state)
+        assert "> [+] Add session" in output, (
+            f"Expected bold '> [+] Add session' when selected:\n{output}"
+        )
+
+    def test_add_session_button_with_no_sessions(self):
+        """'[+] Add session' button appears even when project has no sessions."""
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}]
+        )
+        state = SidebarState(
+            project_index=0,
+            nav_level=1,
+            session_index=0,  # 0 sessions, add_session at index 0
+            active_windows={},
+        )
+        output = _render_to_str(profile, state)
+        assert "[+] Add session" in output, (
+            f"Expected '[+] Add session' even with no sessions:\n{output}"
+        )
+
+    def test_enter_on_add_session_launches_new_session(self):
+        """Enter on '[+] Add session' triggers new session launch."""
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}]
+        )
+        state = SidebarState(
+            project_index=0,
+            nav_level=1,
+            session_index=0,  # no sessions, so index 0 = add_session
+            active_windows={},
+        )
+        # Without tmux, it should not crash
+        result = handle_key("\r", state, profile, tmux_session=None)
+        # Should stay in PROJECT_LIST mode (no tmux = _launch_new_session returns early)
+        assert result.mode == SidebarMode.PROJECT_LIST
+
+    def test_add_project_button_still_at_project_level(self):
+        """'[+] Add project' is still visible at project level."""
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}]
+        )
+        state = SidebarState(project_index=0, nav_level=0)
+        output = _render_to_str(profile, state)
+        assert "[+] Add project" in output
