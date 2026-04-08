@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import select
-import subprocess
 import sys
 import termios
 import time
@@ -26,18 +25,6 @@ from hq.config import load_config
 from hq.models import Profile
 from hq.sessions import SessionInfo, list_sessions
 from hq.status import AgentStatus, BADGE, StatusPoller, get_other_profile_summaries
-
-def _focus_right_pane() -> None:
-    """Simulate iTerm2 Cmd+] (Select Next Pane) to move focus to the right tmux pane."""
-    try:
-        subprocess.run(
-            ["osascript", "-e",
-             'tell application "System Events" to keystroke "]" using command down'],
-            capture_output=True,
-        )
-    except Exception:
-        pass
-
 
 # Rich has no named "orange" — map to RGB per UI-SPEC
 RICH_COLOR_MAP: dict[str, str] = {
@@ -198,9 +185,9 @@ def render_sidebar(profile: Profile, state: SidebarState | int) -> RenderableTyp
             )
             footer_lines.append(Text.from_markup(f"[dim]{line}[/dim]"))
 
-    # Help footer — updated to include Tab  panel for pane switching
+    # Help footer — updated for Phase 3 to include Esc  back (per UI-SPEC Copywriting Contract)
     footer = Text(
-        "j/k  navigate   Enter  select   Esc  back   Tab  panel   q  detach   Q  quit all",
+        "j/k  navigate   Enter  select   Esc  back   q  quit",
         style="dim",
     )
 
@@ -369,13 +356,7 @@ def handle_key(
             if state.project_index < len(flat):
                 item_type, item_value = flat[state.project_index]
                 if item_type == "project":
-                    # Transition to PROJECT_MENU.
-                    # item_value is the project's index in profile.projects.
-                    # state.project_index is a flat-list index and must be
-                    # remapped to the project index so that PROJECT_MENU
-                    # rendering (which iterates enumerate(profile.projects))
-                    # finds the correct selected row.
-                    state.project_index = int(item_value)
+                    # Transition to PROJECT_MENU
                     state.mode = SidebarMode.PROJECT_MENU
                     state.menu_index = 0
                 elif item_type == "session":
@@ -520,22 +501,6 @@ def _launch_resume_session(
 # ---------------------------------------------------------------------------
 
 
-def _prune_dead_windows(
-    state: SidebarState,
-    tmux_session: object | None,
-) -> None:
-    """Remove windows from active_windows that no longer exist in tmux."""
-    if tmux_session is None:
-        return
-    try:
-        live_names = {win.window_name for win in tmux_session.windows}  # type: ignore[attr-defined]
-    except Exception:
-        return
-    dead = [wname for wname in state.active_windows if wname not in live_names]
-    for wname in dead:
-        del state.active_windows[wname]
-
-
 def _rebuild_active_windows(
     state: SidebarState,
     profile: Profile,
@@ -655,30 +620,11 @@ def run_sidebar(profile: Profile) -> None:
                     if key == "q":
                         # D-13: exit the Live context; tmux session and agents keep running
                         break
-                    if key == "Q":
-                        # Quit all: detach tmux (agents survive), close window
-                        if tmux_session is not None:
-                            try:
-                                import subprocess as _sp  # noqa: PLC0415
-                                session_name = f"hq-{profile.name}"
-                                _sp.run(
-                                    ["tmux", "detach-client", "-s", session_name],
-                                    capture_output=True,
-                                )
-                            except Exception:
-                                pass
-                        from hq.state import clear_pid  # noqa: PLC0415
-                        clear_pid(profile.name)
-                        break
-                    if key == "\t":
-                        _focus_right_pane()
-                        continue
                     handle_key(key, state, profile, tmux_session)
 
                 # Poll event files every 2 seconds (D-01)
                 now = time.monotonic()
                 if now - last_poll >= POLL_INTERVAL:
-                    _prune_dead_windows(state, tmux_session)
                     state.agent_statuses = poller.poll(state.active_windows, tmux_session)
                     last_poll = now
 
