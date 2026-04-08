@@ -3,9 +3,9 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-stopped_at: Phase 4 UI-SPEC approved
-last_updated: "2026-04-08T05:28:46.217Z"
-last_activity: 2026-04-07
+stopped_at: "Completed quick-260408-b55: Add project button with folder browser"
+last_updated: "2026-04-08T06:18:59.015Z"
+last_activity: "2026-04-08 - Completed quick task 260408-b2v: Auto-rename sidebar sessions from JSONL"
 progress:
   total_phases: 4
   completed_phases: 4
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-04-07)
 Phase: 04
 Plan: Not started
 Status: Executing Phase 04
-Last activity: 2026-04-08 - Completed quick task 260408-b2v: Auto-rename sidebar sessions from JSONL
+Last activity: 2026-04-08 - Completed quick task 260408-b55: Add project button in sidebar with folder browser
 
 Progress: [░░░░░░░░░░] 0%
 
@@ -65,6 +65,7 @@ Recent decisions affecting current work:
 
 - Architecture revised 2026-04-07: switched from iTerm2 tabs/windows to split-pane sidebar+tmux model
 - tmux added as core dependency (libtmux for programmatic control from sidebar)
+- [Phase quick-260408-b55]: Used sentinel tuple in _build_flat_items for navigable non-project rows
 
 ### Roadmap Evolution
 
@@ -84,9 +85,10 @@ None yet.
 | # | Description | Date | Commit | Directory |
 |---|-------------|------|--------|-----------|
 | 260408-b2v | Auto-rename sidebar sessions from Claude Code JSONL conversation content | 2026-04-08 | 16db921 | [260408-b2v-auto-rename-sidebar-sessions-from-claude](./quick/260408-b2v-auto-rename-sidebar-sessions-from-claude/) |
+| 260408-b55 | Add project button in sidebar with folder browser to create new projects without CLI | 2026-04-08 | b51061d | [260408-b55-add-project-button-in-sidebar-with-folde](./quick/260408-b55-add-project-button-in-sidebar-with-folde/) |
 
 ## Session Continuity
 
-Last session: 2026-04-08T05:58:39.017Z
-Stopped at: Completed quick task 260408-b2v
+Last session: 2026-04-08T06:18:59.012Z
+Stopped at: Completed quick-260408-b55: Add project button with folder browser
 Resume file: None
