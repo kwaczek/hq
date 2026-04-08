@@ -208,8 +208,8 @@ class StatusPoller:
         pid_alive = psutil.pid_exists(claude_pid)
 
         if not event_file.exists():
-            # No event file — session just starting, treat as working
-            return AgentStatus.WORKING
+            # No event file — session not yet active, treat as idle
+            return AgentStatus.IDLE
 
         # Read event file — wrap in try/except for JSONDecodeError (T-04-01)
         try:

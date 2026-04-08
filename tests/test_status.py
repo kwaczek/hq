@@ -169,13 +169,13 @@ def test_cleanup_stale_handles_missing_events_dir() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_read_status_returns_working_when_no_event_file_but_pid_alive(tmp_path: Path) -> None:
-    """_read_status() returns WORKING when event file missing but PID is alive."""
+def test_read_status_returns_idle_when_no_event_file_but_pid_alive(tmp_path: Path) -> None:
+    """_read_status() returns IDLE when event file missing but PID is alive (new session)."""
     alive_pid = 12345
     poller = StatusPoller(events_dir=tmp_path)
     with patch("psutil.pid_exists", return_value=True):
         result = poller._read_status(alive_pid)
-    assert result == AgentStatus.WORKING
+    assert result == AgentStatus.IDLE
 
 
 def test_read_status_returns_errored_when_pid_dead_and_last_event_is_stop(tmp_path: Path) -> None:
