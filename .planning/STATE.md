@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-04-07)
 Phase: 04
 Plan: Not started
 Status: Executing Phase 04
-Last activity: 2026-04-08 - Completed quick task 260408-em1: AI session naming via background claude -p
+Last activity: 2026-04-08 - Completed quick task 260408-erx: Multi-profile sidebar show all profiles in one tree
 
 Progress: [░░░░░░░░░░] 0%
 
@@ -88,6 +88,7 @@ None yet.
 | 260408-b55 | Add project button in sidebar with folder browser to create new projects without CLI | 2026-04-08 | b51061d | [260408-b55-add-project-button-in-sidebar-with-folde](./quick/260408-b55-add-project-button-in-sidebar-with-folde/) |
 | 260408-d6w | Manual inline rename for sidebar sessions and projects | 2026-04-08 | 69b66ca | [260408-d6w-manual-rename-for-sessions-and-projects-](./quick/260408-d6w-manual-rename-for-sessions-and-projects-/) |
 | 260408-em1 | AI session naming via background claude -p | 2026-04-08 | 24ecb2d | [260408-em1-ai-session-naming-via-background-claude-](./quick/260408-em1-ai-session-naming-via-background-claude-/) |
+| 260408-erx | Multi-profile sidebar: show all profiles in one sidebar tree | 2026-04-08 | ff507ed | [260408-erx-multi-profile-sidebar-show-all-profiles-](./quick/260408-erx-multi-profile-sidebar-show-all-profiles-/) |
 
 ## Session Continuity
 
