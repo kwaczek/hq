@@ -3,9 +3,9 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-stopped_at: "Completed quick-260408-d6w: Manual rename for sessions and projects"
-last_updated: "2026-04-08T06:18:59.015Z"
-last_activity: "2026-04-08 - Completed quick task 260408-b2v: Auto-rename sidebar sessions from JSONL"
+stopped_at: "Completed quick-260408-di8: Add launch-all option and project tree display"
+last_updated: "2026-04-08T07:00:00.000Z"
+last_activity: "2026-04-08 - Completed quick task 260408-di8: Add launch-all and project tree to profile picker"
 progress:
   total_phases: 4
   completed_phases: 4
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-04-07)
 Phase: 04
 Plan: Not started
 Status: Executing Phase 04
-Last activity: 2026-04-08 - Completed quick task 260408-d6w: Manual inline rename for sessions and projects
+Last activity: 2026-04-08 - Completed quick task 260408-di8: Add launch-all option and project tree to profile picker
 
 Progress: [░░░░░░░░░░] 0%
 
@@ -87,6 +87,7 @@ None yet.
 | 260408-b2v | Auto-rename sidebar sessions from Claude Code JSONL conversation content | 2026-04-08 | 16db921 | [260408-b2v-auto-rename-sidebar-sessions-from-claude](./quick/260408-b2v-auto-rename-sidebar-sessions-from-claude/) |
 | 260408-b55 | Add project button in sidebar with folder browser to create new projects without CLI | 2026-04-08 | b51061d | [260408-b55-add-project-button-in-sidebar-with-folde](./quick/260408-b55-add-project-button-in-sidebar-with-folde/) |
 | 260408-d6w | Manual inline rename for sidebar sessions and projects | 2026-04-08 | 69b66ca | [260408-d6w-manual-rename-for-sessions-and-projects-](./quick/260408-d6w-manual-rename-for-sessions-and-projects-/) |
+| 260408-di8 | Add launch-all option and project tree display to profile picker | 2026-04-08 | 04d6ba7 | [260408-di8-add-launch-all-option-and-project-tree-t](./quick/260408-di8-add-launch-all-option-and-project-tree-t/) |
 
 ## Session Continuity
 
