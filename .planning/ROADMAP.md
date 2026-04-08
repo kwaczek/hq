@@ -16,7 +16,6 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [ ] **Phase 2: Profiles & Sidebar** - Split-pane iTerm2 layout, Rich TUI sidebar, profile and project management
 - [ ] **Phase 3: Agent Sessions** - tmux-backed agent launch, session resume, concurrency, and process cleanup
 - [x] **Phase 4: Status & Monitoring** - Hook-driven status tracking, live sidebar badges, overview, and config inspector
-- [ ] **Phase 5: Panel Focus & Session Naming** - Focus switching between sidebar and agent panel, auto-name sessions from Claude Code conversation content
 
 ## Phase Details
 
@@ -88,20 +87,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Foundation | 2/2 | Complete | 2026-04-07 |
+| 1. Foundation | 2/2 | Complete | 2005-04-07 |
 | 2. Profiles & Sidebar | 0/3 | Planned | - |
 | 3. Agent Sessions | 0/3 | Planned | - |
 | 4. Status & Monitoring | 0/2 | Planned | - |
-
-### Phase 5: Panel Focus & Session Naming
-**Goal**: Users can switch focus between sidebar and agent panel with a hotkey, and sessions auto-name from Claude Code conversation content
-**Depends on**: Phase 4
-**Requirements**: TBD
-**Success Criteria** (what must be TRUE):
-  1. Pressing Enter on a session in the sidebar focuses the right tmux pane for direct agent interaction
-  2. A hotkey (e.g. Ctrl-h) returns focus from the agent panel back to the sidebar
-  3. Sessions are automatically named from the first user message in the Claude Code JSONL session data
-**Plans:** 0 plans
-
-Plans:
-- [ ] TBD (run /gsd-plan-phase 5 to break down)
