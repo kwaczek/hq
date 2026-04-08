@@ -69,6 +69,46 @@ class SidebarState:
     manual_labels: set[str] = field(default_factory=set)  # window names with manually set labels
     nav_level: int = 0                     # 0=project level, 1=session level
     session_index: int = 0                 # which session under current project is selected
+    marquee_tick: int = 0                  # tick counter for marquee animation
+
+
+# ---------------------------------------------------------------------------
+# Marquee / truncation helpers
+# ---------------------------------------------------------------------------
+
+MARQUEE_MAX_LEN = 50
+MARQUEE_PAUSE_TICKS = 3  # Pause at start/end before scrolling
+
+
+def marquee_text(name: str, tick: int, max_len: int = MARQUEE_MAX_LEN) -> str:
+    """Return a display-truncated version of ``name``.
+
+    If ``name`` fits within ``max_len``, it is returned unchanged.
+    Otherwise, a sliding window scrolls through the text based on ``tick``:
+      - Pauses at the start for MARQUEE_PAUSE_TICKS
+      - Scrolls one character per tick
+      - Pauses at the end for MARQUEE_PAUSE_TICKS
+      - Wraps back to start and repeats
+
+    Returns a substring of exactly ``max_len`` characters (or the full
+    name if it is shorter).
+    """
+    if len(name) <= max_len:
+        return name
+    overflow = len(name) - max_len
+    # Total cycle: pause_start + scroll + pause_end
+    cycle_len = MARQUEE_PAUSE_TICKS + overflow + MARQUEE_PAUSE_TICKS
+    pos_in_cycle = tick % cycle_len
+    if pos_in_cycle < MARQUEE_PAUSE_TICKS:
+        # Paused at start
+        offset = 0
+    elif pos_in_cycle < MARQUEE_PAUSE_TICKS + overflow:
+        # Scrolling
+        offset = pos_in_cycle - MARQUEE_PAUSE_TICKS
+    else:
+        # Paused at end
+        offset = overflow
+    return name[offset : offset + max_len]
 
 
 # ---------------------------------------------------------------------------
@@ -263,11 +303,12 @@ def _render_rename_input(
         if is_rename_target:
             label = f"[bold]> \\[renaming: {state.rename_buffer}|][/bold]"
         else:
+            display_name = marquee_text(proj.name, state.marquee_tick)
             is_selected = state.project_index == proj_idx
             if is_selected:
-                label = f"[bold]> {proj.name}[/bold]"
+                label = f"[bold]> {display_name}[/bold]"
             else:
-                label = f"[bold]  {proj.name}[/bold]"
+                label = f"[bold]  {display_name}[/bold]"
         node = tree.add(label)
         project_nodes[proj_idx] = node
 
@@ -290,6 +331,7 @@ def _render_rename_input(
                     node_text = f"{proj.name}: {display_label}"
                 else:
                     node_text = wname
+                node_text = marquee_text(node_text, state.marquee_tick)
                 is_selected = (
                     state.nav_level == 1
                     and state.project_index == proj_idx
@@ -331,10 +373,11 @@ def _render_project_list(
         ) or (
             state.nav_level == 1 and state.project_index == proj_idx
         )
+        display_name = marquee_text(proj.name, state.marquee_tick)
         if is_selected:
-            label = f"[bold]> {proj.name}[/bold]"
+            label = f"[bold]> {display_name}[/bold]"
         else:
-            label = f"[bold]  {proj.name}[/bold]"
+            label = f"[bold]  {display_name}[/bold]"
         node = tree.add(label)
         project_nodes[proj_idx] = node
 
@@ -349,6 +392,7 @@ def _render_project_list(
                 node_text = f"{proj.name}: {display_label}"
             else:
                 node_text = wname
+            node_text = marquee_text(node_text, state.marquee_tick)
             is_session_selected = (
                 state.nav_level == 1
                 and state.project_index == proj_idx
@@ -387,9 +431,10 @@ def _render_project_menu(
     """Render PROJECT_MENU mode: project list with inline menu under selected project."""
     menu_items = ["New session", "Resume session"]
     for i, proj in enumerate(profile.projects):
+        display_name = marquee_text(proj.name, state.marquee_tick)
         is_selected = state.project_index == i
         if is_selected:
-            label = f"[bold]> {proj.name}[/bold]"
+            label = f"[bold]> {display_name}[/bold]"
             proj_node = tree.add(label)
             for mi, menu_label in enumerate(menu_items):
                 if mi == state.menu_index:
@@ -397,7 +442,7 @@ def _render_project_menu(
                 else:
                     proj_node.add(f"[dim]  {menu_label}[/dim]")
         else:
-            tree.add(f"[bold]  {proj.name}[/bold]")
+            tree.add(f"[bold]  {display_name}[/bold]")
 
 
 def _render_resume_list(
@@ -407,9 +452,10 @@ def _render_resume_list(
 ) -> None:
     """Render RESUME_LIST mode: project list with session entries under selected project."""
     for i, proj in enumerate(profile.projects):
+        display_name = marquee_text(proj.name, state.marquee_tick)
         is_selected = state.project_index == i
         if is_selected:
-            label = f"[bold]> {proj.name}[/bold]"
+            label = f"[bold]> {display_name}[/bold]"
             proj_node = tree.add(label)
             sessions = state.sessions.get(proj.name, [])
             if not sessions:
@@ -1208,6 +1254,9 @@ def run_sidebar(profile: Profile) -> None:
                     _resolve_session_labels(state, profile, poller)
                     collect_ai_names(state)
                     last_poll = now
+
+                # Advance marquee tick for scrolling long names
+                state.marquee_tick += 1
 
                 live.update(render_sidebar(profile, state))
     finally:

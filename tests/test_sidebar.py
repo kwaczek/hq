@@ -11,6 +11,8 @@ from rich.console import Console
 from hq.models import Profile, Project
 from hq.sessions import SessionInfo
 from hq.sidebar import (
+    MARQUEE_MAX_LEN,
+    MARQUEE_PAUSE_TICKS,
     RICH_COLOR_MAP,
     SidebarMode,
     SidebarState,
@@ -20,6 +22,7 @@ from hq.sidebar import (
     _render_rename_input,
     _resolve_session_labels,
     handle_key,
+    marquee_text,
     render_sidebar,
     rich_color,
 )
@@ -2023,3 +2026,98 @@ class TestReorderSessions:
         )
         result = handle_key("J", state, profile)
         assert result.session_index == 1  # unchanged
+
+
+# ---------------------------------------------------------------------------
+# Marquee scrolling for long names (Issue #8)
+# ---------------------------------------------------------------------------
+
+
+class TestMarqueeText:
+    """Tests for the marquee_text function."""
+
+    def test_short_name_unchanged(self):
+        """Names shorter than max_len are returned unchanged."""
+        assert marquee_text("short", 0) == "short"
+        assert marquee_text("short", 100) == "short"
+
+    def test_exact_length_unchanged(self):
+        """Names exactly at max_len are returned unchanged."""
+        name = "x" * MARQUEE_MAX_LEN
+        assert marquee_text(name, 0) == name
+        assert marquee_text(name, 100) == name
+
+    def test_long_name_truncated_at_tick_zero(self):
+        """Long names at tick 0 show the first max_len characters."""
+        name = "A" * (MARQUEE_MAX_LEN + 10)
+        result = marquee_text(name, 0)
+        assert len(result) == MARQUEE_MAX_LEN
+        assert result == name[:MARQUEE_MAX_LEN]
+
+    def test_long_name_scrolls_after_pause(self):
+        """After MARQUEE_PAUSE_TICKS, the window starts scrolling."""
+        name = "A" * 5 + "B" * (MARQUEE_MAX_LEN + 5)
+        # At tick=MARQUEE_PAUSE_TICKS, offset should be 0 (still at start of scroll)
+        # At tick=MARQUEE_PAUSE_TICKS + 1, offset should be 1
+        result = marquee_text(name, MARQUEE_PAUSE_TICKS)
+        assert result == name[0:MARQUEE_MAX_LEN]
+
+        result = marquee_text(name, MARQUEE_PAUSE_TICKS + 1)
+        assert result == name[1:MARQUEE_MAX_LEN + 1]
+
+    def test_long_name_pauses_at_end(self):
+        """After scrolling to the end, the window pauses."""
+        overflow = 10
+        name = "x" * (MARQUEE_MAX_LEN + overflow)
+        # End of scroll: tick = MARQUEE_PAUSE_TICKS + overflow
+        end_tick = MARQUEE_PAUSE_TICKS + overflow
+        result = marquee_text(name, end_tick)
+        assert result == name[overflow:overflow + MARQUEE_MAX_LEN]
+
+        # During end pause: same position
+        result = marquee_text(name, end_tick + 1)
+        assert result == name[overflow:overflow + MARQUEE_MAX_LEN]
+
+    def test_long_name_wraps_around(self):
+        """After end pause, the marquee wraps back to start."""
+        overflow = 5
+        name = "A" * (MARQUEE_MAX_LEN + overflow)
+        cycle_len = MARQUEE_PAUSE_TICKS + overflow + MARQUEE_PAUSE_TICKS
+        # After one full cycle, should be back at start
+        result = marquee_text(name, cycle_len)
+        assert result == name[:MARQUEE_MAX_LEN]
+
+    def test_custom_max_len(self):
+        """marquee_text respects custom max_len parameter."""
+        name = "abcdefghij"  # 10 chars
+        result = marquee_text(name, 0, max_len=5)
+        assert result == "abcde"
+        assert len(result) == 5
+
+    def test_marquee_tick_field_exists(self):
+        """SidebarState has marquee_tick field defaulting to 0."""
+        state = SidebarState()
+        assert state.marquee_tick == 0
+
+    def test_render_truncates_long_project_name(self):
+        """Long project names are truncated in rendered output."""
+        long_name = "a-very-long-project-name-that-exceeds-fifty-characters-by-quite-a-bit"
+        assert len(long_name) > MARQUEE_MAX_LEN
+        profile = _make_profile(
+            projects=[{"name": long_name, "path": "proj"}]
+        )
+        state = SidebarState(project_index=0, marquee_tick=0)
+        output = _render_to_str(profile, state)
+        # Full name should NOT appear (it's truncated)
+        assert long_name not in output
+        # But the truncated portion should appear
+        assert long_name[:MARQUEE_MAX_LEN] in output
+
+    def test_render_shows_short_name_fully(self):
+        """Short project names appear in full."""
+        profile = _make_profile(
+            projects=[{"name": "short-proj", "path": "proj"}]
+        )
+        state = SidebarState(project_index=0, marquee_tick=0)
+        output = _render_to_str(profile, state)
+        assert "short-proj" in output
