@@ -17,6 +17,7 @@ import psutil
 
 class AgentStatus(Enum):
     WORKING = "working"   # last event == "UserPromptSubmit"
+    WAITING = "waiting"   # last event == "PermissionRequest" (agent needs user input)
     IDLE = "idle"         # last event == "Stop"
     OFFLINE = "offline"   # last event == "SessionEnd"
     ERRORED = "errored"   # PID not running AND event != "SessionEnd"
@@ -29,6 +30,7 @@ class AgentStatus(Enum):
 
 BADGE: dict[AgentStatus, str] = {
     AgentStatus.WORKING: "[green]●[/green]",
+    AgentStatus.WAITING: "[blue]?[/blue]",
     AgentStatus.IDLE:    "[yellow]○[/yellow]",
     AgentStatus.ERRORED: "[red]✘[/red]",
     AgentStatus.OFFLINE: "[dim]◌[/dim]",
@@ -37,15 +39,16 @@ BADGE: dict[AgentStatus, str] = {
 
 # ---------------------------------------------------------------------------
 # Event name -> AgentStatus mapping (per D-04, RESEARCH Pattern 1)
-# Unknown events (SubagentStart, PermissionRequest, PostToolUseFailure)
-# fall through to WORKING via .get(event_name, AgentStatus.WORKING)
+# Unknown events (SubagentStart, PostToolUseFailure) fall through to
+# WORKING via .get(event_name, AgentStatus.WORKING)
 # ---------------------------------------------------------------------------
 
 
 _EVENT_TO_STATUS: dict[str, AgentStatus] = {
-    "UserPromptSubmit": AgentStatus.WORKING,
-    "Stop":             AgentStatus.IDLE,
-    "SessionEnd":       AgentStatus.OFFLINE,
+    "UserPromptSubmit":  AgentStatus.WORKING,
+    "PermissionRequest": AgentStatus.WAITING,
+    "Stop":              AgentStatus.IDLE,
+    "SessionEnd":        AgentStatus.OFFLINE,
 }
 
 
@@ -257,6 +260,7 @@ def get_other_profile_summaries(own_profile_name: str) -> list[dict]:
 
             counts: dict[AgentStatus, int] = {
                 AgentStatus.WORKING: 0,
+                AgentStatus.WAITING: 0,
                 AgentStatus.IDLE: 0,
                 AgentStatus.ERRORED: 0,
                 AgentStatus.OFFLINE: 0,

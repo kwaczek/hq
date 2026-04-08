@@ -24,16 +24,17 @@ from hq.status import (
 # ---------------------------------------------------------------------------
 
 
-def test_agent_status_has_four_members() -> None:
-    """AgentStatus enum has exactly 4 members: WORKING, IDLE, OFFLINE, ERRORED."""
+def test_agent_status_has_five_members() -> None:
+    """AgentStatus enum has exactly 5 members: WORKING, WAITING, IDLE, OFFLINE, ERRORED."""
     members = {s.name for s in AgentStatus}
-    assert members == {"WORKING", "IDLE", "OFFLINE", "ERRORED"}
-    assert len(list(AgentStatus)) == 4
+    assert members == {"WORKING", "WAITING", "IDLE", "OFFLINE", "ERRORED"}
+    assert len(list(AgentStatus)) == 5
 
 
 def test_agent_status_values() -> None:
     """AgentStatus members have correct string values."""
     assert AgentStatus.WORKING.value == "working"
+    assert AgentStatus.WAITING.value == "waiting"
     assert AgentStatus.IDLE.value == "idle"
     assert AgentStatus.OFFLINE.value == "offline"
     assert AgentStatus.ERRORED.value == "errored"
@@ -51,6 +52,10 @@ def test_badge_has_entries_for_all_statuses() -> None:
 
 def test_badge_working_markup() -> None:
     assert BADGE[AgentStatus.WORKING] == "[green]●[/green]"
+
+
+def test_badge_waiting_markup() -> None:
+    assert BADGE[AgentStatus.WAITING] == "[blue]?[/blue]"
 
 
 def test_badge_idle_markup() -> None:
@@ -82,16 +87,20 @@ def test_event_to_status_session_end() -> None:
     assert _EVENT_TO_STATUS["SessionEnd"] == AgentStatus.OFFLINE
 
 
+def test_event_to_status_permission_request_maps_to_waiting() -> None:
+    """PermissionRequest event maps to WAITING status."""
+    assert _EVENT_TO_STATUS["PermissionRequest"] == AgentStatus.WAITING
+
+
 def test_event_to_status_unknown_event_defaults_to_working() -> None:
     """Unknown events (e.g. SubagentStart) fall through to WORKING."""
     assert _EVENT_TO_STATUS.get("SubagentStart", AgentStatus.WORKING) == AgentStatus.WORKING
-    assert _EVENT_TO_STATUS.get("PermissionRequest", AgentStatus.WORKING) == AgentStatus.WORKING
     assert _EVENT_TO_STATUS.get("PostToolUseFailure", AgentStatus.WORKING) == AgentStatus.WORKING
 
 
-def test_event_to_status_has_exactly_three_keys() -> None:
-    """_EVENT_TO_STATUS only maps the 3 known events."""
-    assert set(_EVENT_TO_STATUS.keys()) == {"UserPromptSubmit", "Stop", "SessionEnd"}
+def test_event_to_status_has_exactly_four_keys() -> None:
+    """_EVENT_TO_STATUS maps the 4 known events."""
+    assert set(_EVENT_TO_STATUS.keys()) == {"UserPromptSubmit", "PermissionRequest", "Stop", "SessionEnd"}
 
 
 # ---------------------------------------------------------------------------
@@ -203,6 +212,18 @@ def test_read_status_returns_working_for_user_prompt_submit_event(tmp_path: Path
     with patch("psutil.pid_exists", return_value=True):
         result = poller._read_status(pid)
     assert result == AgentStatus.WORKING
+
+
+def test_read_status_returns_waiting_for_permission_request_event(tmp_path: Path) -> None:
+    """_read_status() returns WAITING for known event 'PermissionRequest' when PID is alive."""
+    pid = 12345
+    event_file = tmp_path / f"{pid}.json"
+    event_file.write_text(json.dumps({"event": "PermissionRequest"}))
+
+    poller = StatusPoller(events_dir=tmp_path)
+    with patch("psutil.pid_exists", return_value=True):
+        result = poller._read_status(pid)
+    assert result == AgentStatus.WAITING
 
 
 def test_read_status_returns_idle_for_stop_event_alive_pid(tmp_path: Path) -> None:

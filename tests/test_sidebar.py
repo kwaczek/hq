@@ -638,6 +638,38 @@ def test_build_status_summary_includes_errored_in_total_when_active_present() ->
     assert "[red]✘[/red]" in result
 
 
+def test_build_status_summary_waiting_counts_as_active() -> None:
+    """_build_status_summary() treats WAITING as active and includes it in output."""
+    statuses = {"win1": AgentStatus.WAITING}
+    result = _build_status_summary(statuses)
+    assert "(1:" in result
+    assert "[blue]?[/blue]" in result
+
+
+def test_build_status_summary_working_and_waiting() -> None:
+    """_build_status_summary() shows both WORKING and WAITING counts."""
+    statuses = {
+        "win1": AgentStatus.WORKING,
+        "win2": AgentStatus.WAITING,
+    }
+    result = _build_status_summary(statuses)
+    assert "(2:" in result
+    assert "[green]●[/green]" in result
+    assert "[blue]?[/blue]" in result
+
+
+def test_build_status_summary_waiting_included_in_total_with_errored() -> None:
+    """_build_status_summary() includes WAITING + ERRORED in total count."""
+    statuses = {
+        "win1": AgentStatus.WAITING,
+        "win2": AgentStatus.ERRORED,
+    }
+    result = _build_status_summary(statuses)
+    assert "(2:" in result
+    assert "[blue]?[/blue]" in result
+    assert "[red]✘[/red]" in result
+
+
 # ---------------------------------------------------------------------------
 # Phase 4: render_sidebar with status badges
 # ---------------------------------------------------------------------------
