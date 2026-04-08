@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 from datetime import datetime
 from pathlib import Path
+from unittest.mock import patch
 
 from rich.console import Console
 
@@ -1493,6 +1494,105 @@ class TestPruneManualLabels:
         assert "dead:abc" not in state.active_windows
         assert "dead:abc" not in state.session_labels
         assert "dead:abc" not in state.manual_labels
+
+
+class TestManualLabelPersistence:
+    """Test that manual labels persist across simulated HQ restarts (closes #18)."""
+
+    def test_manual_labels_restored_for_active_windows(self, tmp_path):
+        """Manual labels are restored when window exists in active_windows."""
+        import hq.naming as naming_mod
+        from hq.naming import load_session_labels, save_session_labels
+
+        labels_file = tmp_path / "session_labels.json"
+        with patch.object(naming_mod, "_LABELS_FILE", labels_file):
+            # Simulate session 1: user renames a session and quits
+            save_session_labels(
+                {"myproj:abc123": "auth fix", "myproj:def456": "last msg"},
+                {"myproj:abc123"},  # only abc123 is manual
+            )
+
+            # Simulate session 2: sidebar restarts, active_windows rebuilt from tmux
+            state = SidebarState(
+                active_windows={"myproj:abc123": "myproj", "myproj:def456": "myproj"},
+            )
+            saved_labels, saved_manual = load_session_labels()
+            for wname in saved_manual:
+                if wname in saved_labels:
+                    state.session_labels[wname] = saved_labels[wname]
+                    state.manual_labels.add(wname)
+            for wname in state.active_windows:
+                if wname in saved_labels and wname not in state.session_labels:
+                    state.session_labels[wname] = saved_labels[wname]
+
+        assert state.session_labels["myproj:abc123"] == "auth fix"
+        assert "myproj:abc123" in state.manual_labels
+        assert state.session_labels["myproj:def456"] == "last msg"
+        assert "myproj:def456" not in state.manual_labels
+
+    def test_manual_labels_survive_incomplete_rebuild(self, tmp_path):
+        """Manual labels survive when active_windows rebuild misses the window."""
+        import hq.naming as naming_mod
+        from hq.naming import load_session_labels, save_session_labels
+
+        labels_file = tmp_path / "session_labels.json"
+        with patch.object(naming_mod, "_LABELS_FILE", labels_file):
+            # Simulate: user renamed a session, labels saved
+            save_session_labels(
+                {"myproj:abc123": "auth fix", "other:xyz": "auto topic"},
+                {"myproj:abc123"},
+            )
+
+            # Simulate restart where active_windows rebuild is INCOMPLETE
+            # (e.g. tmux connection failed, window not found)
+            state = SidebarState(
+                active_windows={},  # rebuild found nothing
+            )
+            saved_labels, saved_manual = load_session_labels()
+            # Apply the fix: load all manual labels regardless of active_windows
+            for wname in saved_manual:
+                if wname in saved_labels:
+                    state.session_labels[wname] = saved_labels[wname]
+                    state.manual_labels.add(wname)
+            for wname in state.active_windows:
+                if wname in saved_labels and wname not in state.session_labels:
+                    state.session_labels[wname] = saved_labels[wname]
+
+        # Manual label survived despite window not in active_windows
+        assert state.session_labels["myproj:abc123"] == "auth fix"
+        assert "myproj:abc123" in state.manual_labels
+        # Auto-resolved label was NOT loaded (window not in active_windows)
+        assert "other:xyz" not in state.session_labels
+
+    def test_manual_labels_survive_save_after_incomplete_rebuild(self, tmp_path):
+        """Manual labels survive a save-load cycle even after incomplete rebuild."""
+        import hq.naming as naming_mod
+        from hq.naming import load_session_labels, save_session_labels
+
+        labels_file = tmp_path / "session_labels.json"
+        with patch.object(naming_mod, "_LABELS_FILE", labels_file):
+            # Session 1: user renames, quits
+            save_session_labels(
+                {"myproj:abc123": "auth fix"},
+                {"myproj:abc123"},
+            )
+
+            # Session 2: incomplete rebuild, but manual label loaded into state
+            saved_labels, saved_manual = load_session_labels()
+            state = SidebarState()
+            for wname in saved_manual:
+                if wname in saved_labels:
+                    state.session_labels[wname] = saved_labels[wname]
+                    state.manual_labels.add(wname)
+
+            # Session 2 quits — saves state (manual label still in memory)
+            save_session_labels(state.session_labels, state.manual_labels)
+
+            # Session 3: verify the label is still in the file
+            labels3, manual3 = load_session_labels()
+
+        assert labels3["myproj:abc123"] == "auth fix"
+        assert "myproj:abc123" in manual3
 
 
 # ---------------------------------------------------------------------------

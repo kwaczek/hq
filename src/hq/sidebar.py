@@ -324,31 +324,29 @@ def render_sidebar(profile: Profile, state: SidebarState | int) -> RenderableTyp
             )
             footer_lines.append(Text.from_markup(f"[dim]{line}[/dim]"))
 
-    # Help footer — redesigned for clarity and spacing (#2)
-    help_text = Text()
-    help_text.append("  ↑↓", style="bold")
-    help_text.append(" j/k", style="bold")
-    help_text.append("  navigate\n", style="dim")
-    help_text.append("  ←→", style="bold")
-    help_text.append(" h/l", style="bold")
-    help_text.append("  level      ", style="dim")
-    help_text.append("J/K", style="bold")
-    help_text.append("  reorder\n", style="dim")
-    help_text.append("  Enter", style="bold")
-    help_text.append("  select     ", style="dim")
-    help_text.append("Esc", style="bold")
-    help_text.append("  back\n", style="dim")
-    help_text.append("  r", style="bold")
-    help_text.append("  rename     ", style="dim")
-    help_text.append("n", style="bold")
-    help_text.append("  AI name    ", style="dim")
-    help_text.append("f", style="bold")
-    help_text.append("  jump\n", style="dim")
-    help_text.append("  d", style="bold")
-    help_text.append("  delete     ", style="dim")
-    help_text.append("q", style="bold")
-    help_text.append("  quit", style="dim")
-    footer = Panel(help_text, border_style="dim", padding=(0, 1))
+    # Help footer — structured two-column layout (#2)
+    from rich.table import Table  # noqa: PLC0415
+
+    help_table = Table(
+        show_header=False,
+        show_edge=False,
+        show_lines=False,
+        box=None,
+        padding=(0, 1),
+        expand=True,
+    )
+    help_table.add_column(style="bold", no_wrap=True)
+    help_table.add_column(style="dim", no_wrap=True)
+    help_table.add_column(style="bold", no_wrap=True)
+    help_table.add_column(style="dim", no_wrap=True)
+
+    help_table.add_row("↑↓ j/k", "navigate", "r", "rename")
+    help_table.add_row("←→ h/l", "level", "n", "AI name")
+    help_table.add_row("J/K", "reorder", "d", "delete")
+    help_table.add_row("Enter", "select", "f", "jump")
+    help_table.add_row("Esc", "back", "q", "quit")
+
+    footer = Panel(help_table, border_style="dim", padding=(0, 0))
 
     # Sidebar panel wrapping the tree
     sidebar_panel = Panel(tree, border_style="dim")
@@ -2275,12 +2273,17 @@ def run_sidebar(profile: Profile, *, all_profiles: list[Profile] | None = None) 
             _rebuild_active_windows(state, profile, tmux_session)
 
     # Load persisted session labels (manual flags preserved across restarts)
+    # Manual labels are always loaded — they are user-set and must survive even if
+    # active_windows rebuild is incomplete. Auto-resolved labels are only loaded for
+    # windows currently in active_windows (they get recomputed each poll cycle).
     saved_labels, saved_manual = load_session_labels()
-    for wname in state.active_windows:
+    for wname in saved_manual:
         if wname in saved_labels:
             state.session_labels[wname] = saved_labels[wname]
-        if wname in saved_manual:
             state.manual_labels.add(wname)
+    for wname in state.active_windows:
+        if wname in saved_labels and wname not in state.session_labels:
+            state.session_labels[wname] = saved_labels[wname]
 
     # Initialize status poller (D-01)
     poller = StatusPoller()
