@@ -53,6 +53,7 @@ class SidebarMode(Enum):
     RESUME_LIST = auto()   # Session resume list for a project
     ADD_PROJECT = auto()   # Inline folder browser for adding a new project
     RENAME_INPUT = auto()  # Inline text input for renaming sessions/projects
+    CONFIRM_DELETE = auto()  # Confirmation prompt before deleting session/project
 
 
 @dataclass
@@ -82,6 +83,8 @@ class SidebarState:
     tmux_sessions: dict[str, object] = field(default_factory=dict)  # profile_name -> libtmux Session
     saved_project_index: int | None = None  # preserved project_index for restore on Escape
     active_tmux_window: str | None = None   # window currently displayed in right tmux pane
+    delete_target: str | None = None        # "session:{window_name}" or "project:{index}"
+    delete_error: str | None = None         # transient error for blocked deletions
     hint_mode: bool = False                # True when fast-jump hint labels are visible
     hint_labels: dict[str, tuple[int, int]] = field(default_factory=dict)  # letter -> (proj_idx, sess_idx); sess_idx=-1 means project level
 
@@ -284,7 +287,18 @@ def render_sidebar(profile: Profile, state: SidebarState | int) -> RenderableTyp
     status_summary = _build_status_summary(_state.agent_statuses)
     tree = Tree(f"[bold {rc}]● {profile.name}[/bold {rc}]{status_summary}")
 
-    if _state.mode == SidebarMode.ADD_PROJECT:
+    if _state.mode == SidebarMode.CONFIRM_DELETE:
+        _render_project_list(tree, profile, _state)
+        target = _state.delete_target or ""
+        if target.startswith("session:"):
+            wname = target[len("session:"):]
+            display = _state.session_labels.get(wname, wname)
+            tree.add(f"[bold red]Delete session '{display}'? (y/n)[/bold red]")
+        elif target.startswith("project:"):
+            pidx = int(target[len("project:"):])
+            if 0 <= pidx < len(profile.projects):
+                tree.add(f"[bold red]Delete project '{profile.projects[pidx].name}'? (y/n)[/bold red]")
+    elif _state.mode == SidebarMode.ADD_PROJECT:
         # ADD_PROJECT folder browser works regardless of whether profile has projects
         _render_add_project(tree, profile, _state)
     elif _state.mode == SidebarMode.RENAME_INPUT:
@@ -357,17 +371,19 @@ def render_sidebar(profile: Profile, state: SidebarState | int) -> RenderableTyp
     help_text.append("      rename     ", style="dim")
     help_text.append("n", style="bold")
     help_text.append("    AI name\n", style="dim")
-    help_text.append("  f", style="bold")
-    help_text.append("      jump       ", style="dim")
-    help_text.append("q", style="bold")
-    help_text.append("    quit", style="dim")
+    help_text.append("  d", style="bold")
+    help_text.append("      delete     ", style="dim")
+    help_text.append("f", style="bold")
+    help_text.append("    jump\n", style="dim")
+    help_text.append("  q", style="bold")
+    help_text.append("      quit", style="dim")
     footer = Panel(help_text, border_style="dim", padding=(0, 1))
 
     # Sidebar panel wrapping the tree
     sidebar_panel = Panel(tree, border_style="dim")
 
     # Help panel needs 6 lines: 4 text lines + 2 border lines
-    footer_size = 6
+    footer_size = 7  # 5 text lines + 2 border lines
 
     # Build cross-profile footer panel if there are other profiles to show
     if footer_lines:
@@ -773,6 +789,10 @@ def _render_project_list(
     else:
         tree.add("[dim]  [+] Add project[/dim]")
 
+    # Transient error message (e.g., blocked project deletion)
+    if state.delete_error:
+        tree.add(f"[bold red]{state.delete_error}[/bold red]")
+
 
 def _render_project_menu(
     tree: Tree,
@@ -948,6 +968,91 @@ def _apply_rename(state: "SidebarState", profile: "Profile") -> None:
                 pass
 
 
+
+# ---------------------------------------------------------------------------
+# Delete helpers
+# ---------------------------------------------------------------------------
+
+
+def _kill_session_process(
+    window_name: str,
+    tmux_session: object | None,
+) -> None:
+    """Kill the agent process in a tmux window, then kill the window."""
+    import signal  # noqa: PLC0415
+
+    from hq.status import _find_claude_child  # noqa: PLC0415
+
+    if tmux_session is None:
+        return
+    try:
+        for win in tmux_session.windows:  # type: ignore[attr-defined]
+            wname = win.window_name or ""
+            if wname != window_name:
+                continue
+            pane = win.active_pane
+            if pane is not None:
+                pid_str = pane.pane_pid
+                if pid_str:
+                    try:
+                        shell_pid = int(pid_str)
+                        claude_pid = _find_claude_child(shell_pid)
+                        if claude_pid is not None:
+                            try:
+                                os.kill(claude_pid, signal.SIGTERM)
+                            except OSError:
+                                pass
+                    except (ValueError, TypeError):
+                        pass
+            try:
+                win.kill()
+            except Exception:
+                pass
+            break
+    except Exception:
+        pass
+
+
+def _execute_delete(
+    state: SidebarState,
+    profile: Profile,
+    tmux_session: object | None,
+) -> None:
+    """Execute confirmed deletion of a session or project."""
+    target = state.delete_target
+    if target is None:
+        return
+
+    if target.startswith("session:"):
+        window_name = target[len("session:"):]
+        _kill_session_process(window_name, tmux_session)
+        state.active_windows.pop(window_name, None)
+        state.session_labels.pop(window_name, None)
+        state.manual_labels.discard(window_name)
+        state.agent_statuses.pop(window_name, None)
+        state.dead_since.pop(window_name, None)
+        # Clamp session_index
+        sessions = _get_project_sessions(profile, state.active_windows, state.project_index)
+        if state.session_index >= len(sessions):
+            state.session_index = max(0, len(sessions) - 1)
+
+    elif target.startswith("project:"):
+        proj_idx = int(target[len("project:"):])
+        if 0 <= proj_idx < len(profile.projects):
+            profile.projects.pop(proj_idx)
+            try:
+                config = load_config()
+                p = find_profile(config, profile.name)
+                if p is not None and proj_idx < len(p.projects):
+                    p.projects.pop(proj_idx)
+                    save_config(config)
+            except Exception:
+                pass
+            num_projects = len(profile.projects)
+            if state.project_index >= num_projects:
+                state.project_index = max(0, num_projects - 1)
+
+
 # ---------------------------------------------------------------------------
 # iTerm2 pane focus helper
 # ---------------------------------------------------------------------------
@@ -1066,6 +1171,8 @@ def handle_key(
     num_projects = len(profile.projects)
 
     if state.mode == SidebarMode.PROJECT_LIST:
+        # Clear transient delete error on next keypress
+        state.delete_error = None
         # Cancel hint mode on any key that isn't "f" toggle or a valid hint letter
         if state.hint_mode and key != "f" and key not in state.hint_labels:
             state.hint_mode = False
@@ -1309,6 +1416,33 @@ def handle_key(
                             pass
             state.hint_mode = False
             state.hint_labels = {}
+
+        elif key == "d":
+            if state.nav_level == 1:
+                sessions = _get_project_sessions(profile, state.active_windows, state.project_index)
+                if sessions and state.session_index < len(sessions):
+                    wname = sessions[state.session_index]
+                    state.delete_target = f"session:{wname}"
+                    state.mode = SidebarMode.CONFIRM_DELETE
+            elif state.nav_level == 0 and state.project_index < num_projects:
+                proj = profile.projects[state.project_index]
+                has_sessions = any(
+                    pname == proj.name for pname in state.active_windows.values()
+                )
+                if has_sessions:
+                    state.delete_error = f"Cannot delete '{proj.name}' — stop sessions first"
+                else:
+                    state.delete_target = f"project:{state.project_index}"
+                    state.mode = SidebarMode.CONFIRM_DELETE
+
+    elif state.mode == SidebarMode.CONFIRM_DELETE:
+        if key in ("y", "Y"):
+            _execute_delete(state, profile, tmux_session)
+            state.mode = SidebarMode.PROJECT_LIST
+            state.delete_target = None
+        elif key in ("n", "N", readchar.key.ESC):
+            state.mode = SidebarMode.PROJECT_LIST
+            state.delete_target = None
 
     elif state.mode == SidebarMode.RENAME_INPUT:
         if key == readchar.key.ESC:
@@ -2225,7 +2359,7 @@ def run_sidebar(profile: Profile, *, all_profiles: list[Profile] | None = None) 
                     elif key == "\r":
                         key = "\r"
 
-                    if key == "q" and state.mode != SidebarMode.RENAME_INPUT:
+                    if key == "q" and state.mode not in (SidebarMode.RENAME_INPUT, SidebarMode.CONFIRM_DELETE):
                         # D-13: exit the Live context; tmux session and agents keep running
                         break
                     handle_key(key, state, profile, tmux_session)
