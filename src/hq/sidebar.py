@@ -23,7 +23,7 @@ from rich.tree import Tree
 from hq.agents import build_agent_command
 from hq.config import load_config
 from hq.models import Profile
-from hq.sessions import SessionInfo, list_sessions
+from hq.sessions import SessionInfo, get_session_topic, list_sessions
 from hq.status import AgentStatus, BADGE, StatusPoller, get_other_profile_summaries
 
 # Rich has no named "orange" — map to RGB per UI-SPEC
@@ -57,6 +57,7 @@ class SidebarState:
     sessions: dict[str, list] = field(default_factory=dict)  # project_name -> [SessionInfo]
     active_windows: dict[str, str] = field(default_factory=dict)  # window_name -> project_name
     agent_statuses: dict[str, "AgentStatus"] = field(default_factory=dict)  # window_name -> AgentStatus
+    session_labels: dict[str, str] = field(default_factory=dict)  # window_name -> display label
 
 
 # ---------------------------------------------------------------------------
@@ -133,7 +134,10 @@ def render_sidebar(profile: Profile, state: SidebarState | int) -> RenderableTyp
     status_summary = _build_status_summary(_state.agent_statuses)
     tree = Tree(f"[bold {rc}]● {profile.name}[/bold {rc}]{status_summary}")
 
-    if not profile.projects:
+    if _state.mode == SidebarMode.ADD_PROJECT:
+        # ADD_PROJECT folder browser works regardless of whether profile has projects
+        _render_add_project(tree, profile, _state)
+    elif not profile.projects:
         # Empty state
         tree.add("[dim](no projects)[/dim]")
         tree.add(f"[dim]Run: hq project add {profile.name} <name>[/dim]")
@@ -258,10 +262,16 @@ def _render_project_list(
         # Dynamic status badge per D-06, UI-SPEC Session Nodes
         agent_status = state.agent_statuses.get(wname, AgentStatus.OFFLINE)
         badge = BADGE[agent_status]
-        if is_selected:
-            session_label = f"[bold]{badge} {wname}[/bold]"
+        # Use resolved display label if available; fall back to raw window name
+        display_label = state.session_labels.get(wname)
+        if display_label is not None:
+            node_text = f"{pname}: {display_label}"
         else:
-            session_label = f"{badge} {wname}"
+            node_text = wname
+        if is_selected:
+            session_label = f"[bold]{badge} {node_text}[/bold]"
+        else:
+            session_label = f"{badge} {node_text}"
         project_node = project_nodes.get(proj_idx_for_session)
         if project_node is not None:
             project_node.add(session_label)  # type: ignore[attr-defined]
@@ -501,6 +511,51 @@ def _launch_resume_session(
 # ---------------------------------------------------------------------------
 
 
+def _prune_dead_windows(
+    state: SidebarState,
+    tmux_session: object | None,
+) -> None:
+    """Remove windows from active_windows that no longer exist in tmux."""
+    if tmux_session is None:
+        return
+    try:
+        live_names = {win.window_name for win in tmux_session.windows}  # type: ignore[attr-defined]
+    except Exception:
+        return
+    dead = [wname for wname in state.active_windows if wname not in live_names]
+    for wname in dead:
+        del state.active_windows[wname]
+        state.session_labels.pop(wname, None)
+
+
+def _resolve_session_labels(state: SidebarState, profile: Profile) -> None:
+    """Lazily resolve display labels for active windows from JSONL content.
+
+    For each window in active_windows that has no label yet, extracts the
+    first real user message from the corresponding Claude Code JSONL file
+    and stores it in state.session_labels. Already-resolved windows are
+    skipped (cache hit).
+
+    Called every 2 seconds from the poll cycle (run_sidebar).
+    """
+    for window_name, project_name in state.active_windows.items():
+        # Skip already-resolved labels (lazy cache)
+        if window_name in state.session_labels:
+            continue
+        # Find the matching project to get its absolute path
+        proj = next((p for p in profile.projects if p.name == project_name), None)
+        if proj is None:
+            continue
+        abs_path = Path(profile.root) / proj.path
+        # Parse suffix from window name: "{project_name}:{suffix}"
+        parts = window_name.split(":", 1)
+        suffix = parts[1] if len(parts) == 2 else None
+        label = get_session_topic(str(abs_path), session_id_prefix=suffix)
+        if label is not None:
+            state.session_labels[window_name] = label
+
+
+
 def _rebuild_active_windows(
     state: SidebarState,
     profile: Profile,
@@ -626,6 +681,7 @@ def run_sidebar(profile: Profile) -> None:
                 now = time.monotonic()
                 if now - last_poll >= POLL_INTERVAL:
                     state.agent_statuses = poller.poll(state.active_windows, tmux_session)
+                    _resolve_session_labels(state, profile)
                     last_poll = now
 
                 live.update(render_sidebar(profile, state))

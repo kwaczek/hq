@@ -14,6 +14,7 @@ from hq.sidebar import (
     SidebarMode,
     SidebarState,
     _build_status_summary,
+    _prune_dead_windows,
     handle_key,
     render_sidebar,
     rich_color,
@@ -1063,3 +1064,87 @@ def test_add_project_mode_only_shows_directories() -> None:
         assert "adir" in result
         assert "afile.txt" not in result
         assert "another.py" not in result
+
+
+# ---------------------------------------------------------------------------
+# Task 1 (260408-b2v): SidebarState.session_labels field
+# ---------------------------------------------------------------------------
+
+
+def test_sidebar_state_has_session_labels_field() -> None:
+    """SidebarState has session_labels field defaulting to empty dict."""
+    state = SidebarState()
+    assert hasattr(state, "session_labels")
+    assert state.session_labels == {}
+
+
+def test_sidebar_state_session_labels_instances_are_independent() -> None:
+    """Two SidebarState instances have independent session_labels dicts."""
+    state1 = SidebarState()
+    state2 = SidebarState()
+    state1.session_labels["my-app:abc123"] = "fix the bug"
+    assert "my-app:abc123" not in state2.session_labels
+
+
+# ---------------------------------------------------------------------------
+# Task 2 (260408-b2v): rendering with labels and prune cleanup
+# ---------------------------------------------------------------------------
+
+
+def test_render_sidebar_session_node_shows_label_when_available() -> None:
+    """Session node shows resolved label instead of raw window name."""
+    profile = _make_profile(
+        projects=[{"name": "my-app", "path": "my-app"}]
+    )
+    state = SidebarState(
+        mode=SidebarMode.PROJECT_LIST,
+        project_index=0,
+        active_windows={"my-app:abc123": "my-app"},
+        session_labels={"my-app:abc123": "fix sidebar bug"},
+    )
+    output = _render_to_str(profile, state)
+    assert "fix sidebar bug" in output, f"Expected label in output:\n{output}"
+    assert "my-app:abc123" not in output, f"Raw window name should not appear when label is set:\n{output}"
+
+
+def test_render_sidebar_session_node_shows_raw_name_without_label() -> None:
+    """Session node shows raw window name when no label is resolved yet."""
+    profile = _make_profile(
+        projects=[{"name": "my-app", "path": "my-app"}]
+    )
+    state = SidebarState(
+        mode=SidebarMode.PROJECT_LIST,
+        project_index=0,
+        active_windows={"my-app:abc123": "my-app"},
+        session_labels={},  # no label resolved yet
+    )
+    output = _render_to_str(profile, state)
+    assert "my-app:abc123" in output, f"Expected raw window name in output:\n{output}"
+
+
+def test_prune_dead_windows_cleans_session_labels() -> None:
+    """_prune_dead_windows also removes stale entries from session_labels."""
+    profile = _make_profile(
+        projects=[{"name": "my-app", "path": "my-app"}]
+    )
+    state = SidebarState(
+        mode=SidebarMode.PROJECT_LIST,
+        project_index=0,
+        active_windows={"my-app:dead": "my-app"},
+        session_labels={"my-app:dead": "some label"},
+    )
+
+    # Mock tmux session with no live windows
+    class _MockWindow:
+        def __init__(self, name: str) -> None:
+            self.window_name = name
+
+    class _MockTmuxSession:
+        @property
+        def windows(self):
+            return []  # no live windows — "my-app:dead" is dead
+
+    _prune_dead_windows(state, _MockTmuxSession())
+
+    assert "my-app:dead" not in state.active_windows
+    assert "my-app:dead" not in state.session_labels
