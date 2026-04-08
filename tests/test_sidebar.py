@@ -883,9 +883,11 @@ def test_add_project_mode_enter_on_dotdot_navigates_up() -> None:
     import tempfile, os
 
     with tempfile.TemporaryDirectory() as tmpdir:
-        subdir = os.path.join(tmpdir, "level1")
+        # Resolve to handle macOS /var -> /private/var symlink
+        resolved_tmpdir = str(Path(tmpdir).resolve())
+        subdir = os.path.join(resolved_tmpdir, "level1")
         os.makedirs(subdir)
-        profile = _make_profile(projects=[], root=tmpdir)
+        profile = _make_profile(projects=[], root=resolved_tmpdir)
         # Start inside subdir; '..' is at index 0 (first entry)
         state = SidebarState(
             mode=SidebarMode.ADD_PROJECT,
@@ -894,8 +896,8 @@ def test_add_project_mode_enter_on_dotdot_navigates_up() -> None:
             browser_entries=[],
         )
         result = handle_key("\r", state, profile, tmux_session=None)
-        assert result.browser_path == Path(tmpdir), (
-            f"Expected browser_path={tmpdir} after '..', got {result.browser_path}"
+        assert result.browser_path == Path(resolved_tmpdir), (
+            f"Expected browser_path={resolved_tmpdir} after '..', got {result.browser_path}"
         )
         assert result.browser_index == 0
 
@@ -927,9 +929,11 @@ def test_add_project_mode_a_key_adds_project_and_returns() -> None:
     from unittest.mock import patch
 
     with tempfile.TemporaryDirectory() as tmpdir:
-        subdir = os.path.join(tmpdir, "myproject")
+        # Resolve to handle macOS /var -> /private/var symlink
+        resolved_tmpdir = str(Path(tmpdir).resolve())
+        subdir = os.path.join(resolved_tmpdir, "myproject")
         os.makedirs(subdir)
-        profile = _make_profile(projects=[], root=tmpdir)
+        profile = _make_profile(projects=[], root=resolved_tmpdir)
         state = SidebarState(
             mode=SidebarMode.ADD_PROJECT,
             browser_path=Path(subdir),
