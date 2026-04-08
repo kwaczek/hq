@@ -165,14 +165,14 @@ def test_render_sidebar_help_footer_full() -> None:
 def test_render_sidebar_empty_state_no_projects() -> None:
     profile = _make_profile(projects=[])
     output = _render_to_str(profile, selected=0)
-    assert "(no projects)" in output, f"Expected '(no projects)' in output:\n{output}"
+    assert "Add project" in output, f"Expected 'Add project' in output:\n{output}"
 
 
 def test_render_sidebar_empty_state_hint_command() -> None:
     profile = _make_profile(projects=[])
     output = _render_to_str(profile, selected=0)
-    assert "hq project add" in output, (
-        f"Expected 'hq project add' in output:\n{output}"
+    assert "Add project" in output, (
+        f"Expected 'Add project' in output:\n{output}"
     )
 
 

@@ -143,19 +143,12 @@ def render_sidebar(profile: Profile, state: SidebarState | int) -> RenderableTyp
     if _state.mode == SidebarMode.ADD_PROJECT:
         # ADD_PROJECT folder browser works regardless of whether profile has projects
         _render_add_project(tree, profile, _state)
-    elif not profile.projects:
-        # Empty state
-        tree.add("[dim](no projects)[/dim]")
-        tree.add(f"[dim]Run: hq project add {profile.name} <name>[/dim]")
-    else:
-        if _state.mode == SidebarMode.PROJECT_LIST:
-            _render_project_list(tree, profile, _state)
-        elif _state.mode == SidebarMode.PROJECT_MENU:
-            _render_project_menu(tree, profile, _state)
-        elif _state.mode == SidebarMode.RESUME_LIST:
-            _render_resume_list(tree, profile, _state)
-        elif _state.mode == SidebarMode.ADD_PROJECT:
-            _render_add_project(tree, profile, _state)
+    elif _state.mode == SidebarMode.PROJECT_LIST:
+        _render_project_list(tree, profile, _state)
+    elif _state.mode == SidebarMode.PROJECT_MENU:
+        _render_project_menu(tree, profile, _state)
+    elif _state.mode == SidebarMode.RESUME_LIST:
+        _render_resume_list(tree, profile, _state)
 
     # Cross-profile footer (D-09, D-10)
     footer_lines: list[Text] = []
