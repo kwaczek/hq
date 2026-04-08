@@ -374,6 +374,70 @@ def test_state_machine_project_list_to_menu() -> None:
     assert result.menu_index == 0, "menu_index should reset to 0 on menu open"
 
 
+def test_state_machine_project_list_to_menu_with_sessions_offset() -> None:
+    """Enter on a non-first project remaps flat index to project index before entering PROJECT_MENU.
+
+    Regression test: when preceding projects have active sessions, a project's flat-list
+    index is higher than its profile.projects index. Without the remap, _render_project_menu
+    compares state.project_index (flat) against enumerate(profile.projects) (project),
+    showing the wrong project's menu or nothing at all.
+    """
+    profile = _make_profile(
+        projects=[
+            {"name": "gladly", "path": "gladly"},
+            {"name": "sql", "path": "sql"},
+            {"name": "gooddata", "path": "gooddata"},
+            {"name": "prod", "path": "prod"},
+        ]
+    )
+    # Three projects have active sessions — flat list becomes:
+    # 0: ("project", 0)  gladly
+    # 1: ("session",  "win-gladly")
+    # 2: ("project", 1)  sql          <- flat index 2, project index 1
+    # 3: ("session",  "win-sql")
+    # 4: ("project", 2)  gooddata     <- flat index 4, project index 2
+    # 5: ("session",  "win-gooddata")
+    # 6: ("project", 3)  prod         <- flat index 6, project index 3
+    # 7: ("add_project", -1)
+    active_windows = {
+        "win-gladly": "gladly",
+        "win-sql": "sql",
+        "win-gooddata": "gooddata",
+    }
+
+    # Navigate to sql (flat index 2)
+    state = SidebarState(mode=SidebarMode.PROJECT_LIST, project_index=2, active_windows=active_windows)
+    result = handle_key("\r", state, profile, tmux_session=None)
+    assert result.mode == SidebarMode.PROJECT_MENU
+    assert result.project_index == 1, (
+        f"project_index should be remapped to 1 (sql's profile.projects index), got {result.project_index}"
+    )
+    # Verify the rendered output shows sql's menu, not gooddata's
+    output = _render_to_str(profile, result)
+    assert "> sql" in output, f"Expected sql to be selected in menu:\n{output}"
+    assert "New session" in output
+
+    # Navigate to gooddata (flat index 4)
+    state = SidebarState(mode=SidebarMode.PROJECT_LIST, project_index=4, active_windows=active_windows)
+    result = handle_key("\r", state, profile, tmux_session=None)
+    assert result.mode == SidebarMode.PROJECT_MENU
+    assert result.project_index == 2, (
+        f"project_index should be remapped to 2 (gooddata's profile.projects index), got {result.project_index}"
+    )
+    output = _render_to_str(profile, result)
+    assert "> gooddata" in output, f"Expected gooddata to be selected in menu:\n{output}"
+
+    # Navigate to prod (flat index 6, no session)
+    state = SidebarState(mode=SidebarMode.PROJECT_LIST, project_index=6, active_windows=active_windows)
+    result = handle_key("\r", state, profile, tmux_session=None)
+    assert result.mode == SidebarMode.PROJECT_MENU
+    assert result.project_index == 3, (
+        f"project_index should be remapped to 3 (prod's profile.projects index), got {result.project_index}"
+    )
+    output = _render_to_str(profile, result)
+    assert "> prod" in output, f"Expected prod to be selected in menu:\n{output}"
+
+
 def test_state_machine_menu_to_resume_list() -> None:
     """Selecting 'Resume session' in PROJECT_MENU transitions to RESUME_LIST."""
     profile = _make_profile(
