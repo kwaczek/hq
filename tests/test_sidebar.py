@@ -1355,3 +1355,127 @@ class TestPruneManualLabels:
         assert "dead:abc" not in state.active_windows
         assert "dead:abc" not in state.session_labels
         assert "dead:abc" not in state.manual_labels
+
+
+# ---------------------------------------------------------------------------
+# 'n' key: AI session naming (260408-em1)
+# ---------------------------------------------------------------------------
+
+
+class TestNKeyAiNaming:
+    """Tests for 'n' key AI session naming integration."""
+
+    def test_n_on_session_row_sets_naming_label(self, tmp_path) -> None:
+        """Pressing 'n' on a session row sets session_labels[wname] to 'naming...'."""
+        import json
+        import os
+
+        # Create fake JSONL file in a temp claude dir
+        project_dir = tmp_path / "myproject"
+        project_dir.mkdir()
+
+        # The claude dir key is project_dir with slashes replaced by dashes
+        claude_dir = tmp_path / "claude_projects" / str(project_dir).replace("/", "-")
+        claude_dir.mkdir(parents=True)
+        jsonl_file = claude_dir / "abc123.jsonl"
+        with open(jsonl_file, "w") as f:
+            f.write(json.dumps({"type": "user", "message": {"content": "fix the bug"}}) + "\n")
+
+        profile = _make_profile(
+            projects=[{"name": "myproject", "path": "myproject"}],
+            root=str(tmp_path),
+        )
+        state = SidebarState(
+            mode=SidebarMode.PROJECT_LIST,
+            project_index=1,  # flat index 1 = session under myproject
+            active_windows={"myproject:abc123": "myproject"},
+        )
+
+        from unittest.mock import patch, MagicMock
+
+        with patch("hq.sidebar.project_claude_dir") as mock_dir, \
+             patch("hq.sidebar.request_ai_name") as mock_request:
+            mock_dir.return_value = claude_dir
+            result = handle_key("n", state, profile, tmux_session=None)
+
+        # session_labels should be set to "naming..."
+        assert result.session_labels.get("myproject:abc123") == "naming..."
+        # request_ai_name should have been called
+        mock_request.assert_called_once()
+        call_args = mock_request.call_args
+        assert call_args[0][0] == "myproject:abc123"  # window_name
+        assert isinstance(call_args[0][1], Path)       # jsonl_path
+
+    def test_n_on_project_row_is_noop(self) -> None:
+        """Pressing 'n' on a project row does nothing (item_type == 'project')."""
+        profile = _make_profile(projects=[{"name": "myproject", "path": "myproject"}])
+        state = SidebarState(
+            mode=SidebarMode.PROJECT_LIST,
+            project_index=0,  # project row
+        )
+
+        from unittest.mock import patch
+
+        with patch("hq.sidebar.request_ai_name") as mock_request:
+            result = handle_key("n", state, profile, tmux_session=None)
+
+        mock_request.assert_not_called()
+        assert result.mode == SidebarMode.PROJECT_LIST
+        assert result.session_labels == {}
+
+    def test_n_on_add_project_row_is_noop(self) -> None:
+        """Pressing 'n' on the add_project row does nothing."""
+        profile = _make_profile(projects=[{"name": "myproject", "path": "myproject"}])
+        # Flat list: index 0 = project, index 1 = add_project (no sessions)
+        state = SidebarState(
+            mode=SidebarMode.PROJECT_LIST,
+            project_index=1,  # add_project row
+            active_windows={},
+        )
+
+        from unittest.mock import patch
+
+        with patch("hq.sidebar.request_ai_name") as mock_request:
+            result = handle_key("n", state, profile, tmux_session=None)
+
+        mock_request.assert_not_called()
+
+    def test_footer_includes_n_name_hint(self) -> None:
+        """Footer text includes 'n  name' hint."""
+        profile = _make_profile(projects=[{"name": "my-app", "path": "my-app"}])
+        state = SidebarState()
+        output = _render_to_str(profile, state)
+        assert "n  name" in output, f"Expected 'n  name' in footer:\n{output}"
+
+    def test_resolve_session_labels_skips_pending_windows(self) -> None:
+        """_resolve_session_labels skips windows where is_pending returns True."""
+        from unittest.mock import patch
+
+        profile = _make_profile(projects=[{"name": "myproject", "path": "myproject"}])
+        state = SidebarState(
+            active_windows={"myproject:abc123": "myproject"},
+            session_labels={"myproject:abc123": "naming..."},
+        )
+
+        with patch("hq.sidebar.is_pending", return_value=True) as mock_pending:
+            _resolve_session_labels(state, profile, poller=None)
+
+        # Label should NOT have been overwritten (is_pending returned True)
+        assert state.session_labels.get("myproject:abc123") == "naming..."
+
+    def test_resolve_session_labels_updates_when_not_pending(self) -> None:
+        """_resolve_session_labels updates labels when is_pending returns False."""
+        from unittest.mock import patch
+
+        profile = _make_profile(projects=[{"name": "myproject", "path": "myproject"}])
+        state = SidebarState(
+            active_windows={"myproject:abc123": "myproject"},
+            session_labels={},
+        )
+
+        # is_pending=False but get_session_topic returns a value
+        with patch("hq.sidebar.is_pending", return_value=False), \
+             patch("hq.sidebar.get_session_topic", return_value="fix auth bug"):
+            _resolve_session_labels(state, profile, poller=None)
+
+        assert state.session_labels.get("myproject:abc123") == "fix auth bug"

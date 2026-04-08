@@ -23,7 +23,8 @@ from rich.tree import Tree
 from hq.agents import build_agent_command
 from hq.config import add_project, find_profile, load_config, save_config
 from hq.models import Profile, Project
-from hq.sessions import SessionInfo, get_session_topic, list_sessions
+from hq.naming import collect_ai_names, is_pending, request_ai_name
+from hq.sessions import SessionInfo, get_session_topic, list_sessions, project_claude_dir
 from hq.status import AgentStatus, BADGE, StatusPoller, get_other_profile_summaries
 
 # Rich has no named "orange" — map to RGB per UI-SPEC
@@ -198,7 +199,7 @@ def render_sidebar(profile: Profile, state: SidebarState | int) -> RenderableTyp
 
     # Help footer — updated for Phase 3 to include Esc  back (per UI-SPEC Copywriting Contract)
     footer = Text(
-        "j/k  navigate   Enter  select   r  rename   Esc  back   q  quit",
+        "j/k  navigate   Enter  select   r  rename   n  name   Esc  back   q  quit",
         style="dim",
     )
 
@@ -556,7 +557,8 @@ def handle_key(
             if state.project_index < len(flat):
                 item_type, item_value = flat[state.project_index]
                 if item_type == "project":
-                    # Transition to PROJECT_MENU
+                    # Transition to PROJECT_MENU — remap flat index to project index
+                    state.project_index = int(item_value)
                     state.mode = SidebarMode.PROJECT_MENU
                     state.menu_index = 0
                 elif item_type == "session":
@@ -592,6 +594,41 @@ def handle_key(
                     state.rename_buffer = profile.projects[proj_idx].name
                     state.mode = SidebarMode.RENAME_INPUT
                 # add_project sentinel: do nothing
+
+        elif key == "n":
+            if state.project_index < len(flat):
+                item_type, item_value = flat[state.project_index]
+                if item_type == "session":
+                    wname = str(item_value)
+                    pname = state.active_windows.get(wname)
+                    if pname:
+                        proj = next((p for p in profile.projects if p.name == pname), None)
+                        if proj:
+                            abs_path = Path(profile.root) / proj.path
+                            # Resolve the JSONL path for this session
+                            claude_dir = project_claude_dir(str(abs_path))
+                            parts = wname.split(":", 1)
+                            prefix = parts[1] if len(parts) == 2 else None
+                            jsonl_path = None
+                            if prefix and claude_dir.exists():
+                                matches = sorted(
+                                    claude_dir.glob(f"{prefix}*.jsonl"),
+                                    key=lambda p: p.stat().st_mtime,
+                                    reverse=True,
+                                )
+                                if matches:
+                                    jsonl_path = matches[0]
+                            if jsonl_path is None and claude_dir.exists():
+                                all_files = sorted(
+                                    claude_dir.glob("*.jsonl"),
+                                    key=lambda p: p.stat().st_mtime,
+                                    reverse=True,
+                                )
+                                if all_files:
+                                    jsonl_path = all_files[0]
+                            if jsonl_path is not None:
+                                state.session_labels[wname] = "naming..."
+                                request_ai_name(wname, jsonl_path)
 
     elif state.mode == SidebarMode.RENAME_INPUT:
         if key == readchar.key.ESC:
@@ -872,6 +909,9 @@ def _resolve_session_labels(
         # Skip windows that have a manually set label — don't overwrite user intent
         if window_name in state.manual_labels:
             continue
+        # Don't overwrite "naming..." placeholder while AI request is in flight
+        if is_pending(window_name):
+            continue
         # Find the matching project to get its absolute path
         proj = next((p for p in profile.projects if p.name == project_name), None)
         if proj is None:
@@ -1031,6 +1071,7 @@ def run_sidebar(profile: Profile) -> None:
                 if now - last_poll >= POLL_INTERVAL:
                     state.agent_statuses = poller.poll(state.active_windows, tmux_session)
                     _resolve_session_labels(state, profile, poller)
+                    collect_ai_names(state)
                     last_poll = now
 
                 live.update(render_sidebar(profile, state))
