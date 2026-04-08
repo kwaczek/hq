@@ -112,7 +112,7 @@ def get_session_topic(
     project_path: str,
     session_id_prefix: str | None = None,
 ) -> str | None:
-    """Extract the first real user message from a Claude Code JSONL session file.
+    """Extract the last real user message from a Claude Code JSONL session file.
 
     Args:
         project_path: Absolute path to the project directory.
@@ -121,7 +121,7 @@ def get_session_topic(
             or no match, picks the most recently modified JSONL file.
 
     Returns:
-        The first non-meta, non-list, non-command-tag user message content,
+        The last non-meta, non-list, non-command-tag user message content,
         stripped, newlines replaced with spaces, truncated to 30 chars.
         Returns None if no matching file, no valid message, or on any error.
     """
@@ -152,7 +152,8 @@ def get_session_topic(
                 return None
             target = all_files[0]
 
-        # Read and scan the JSONL for the first valid user message
+        # Read and scan the JSONL for the last valid user message
+        last_topic: str | None = None
         for raw in target.read_text().splitlines():
             try:
                 entry = json.loads(raw)
@@ -189,7 +190,9 @@ def get_session_topic(
             cleaned = content.strip().replace("\n", " ")
             if not cleaned:
                 continue
-            return cleaned[:30]
+            last_topic = cleaned[:30]
+
+        return last_topic
 
     except Exception:
         pass
