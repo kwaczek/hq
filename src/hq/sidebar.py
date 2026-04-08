@@ -246,7 +246,7 @@ def _render_rename_input(
             flat_idx = flat.index(("project", proj_idx))
             proj = profile.projects[proj_idx]
             if flat_idx == rename_flat_idx and state.rename_target and state.rename_target.startswith("project:"):
-                label = f"[bold]> [renaming: {state.rename_buffer}|][/bold]"
+                label = f"[bold]> \\[renaming: {state.rename_buffer}|][/bold]"
             else:
                 is_selected = state.project_index == flat_idx
                 if is_selected:
@@ -275,7 +275,7 @@ def _render_rename_input(
         display_label = state.session_labels.get(wname)
 
         if flat_idx == rename_flat_idx and state.rename_target and state.rename_target.startswith("session:"):
-            session_label = f"[bold]{badge} [renaming: {state.rename_buffer}|][/bold]"
+            session_label = f"[bold]{badge} \\[renaming: {state.rename_buffer}|][/bold]"
         else:
             if display_label is not None:
                 node_text = f"{pname}: {display_label}"

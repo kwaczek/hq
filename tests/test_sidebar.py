@@ -14,8 +14,11 @@ from hq.sidebar import (
     RICH_COLOR_MAP,
     SidebarMode,
     SidebarState,
+    _apply_rename,
     _build_status_summary,
     _prune_dead_windows,
+    _render_rename_input,
+    _resolve_session_labels,
     handle_key,
     render_sidebar,
     rich_color,
@@ -1153,3 +1156,202 @@ def test_prune_dead_windows_cleans_session_labels() -> None:
 
     assert "my-app:dead" not in state.active_windows
     assert "my-app:dead" not in state.session_labels
+
+
+# ---------------------------------------------------------------------------
+# Rename mode (RENAME_INPUT)
+# ---------------------------------------------------------------------------
+
+
+class TestRenameEntry:
+    """Tests for entering RENAME_INPUT mode via 'r' key."""
+
+    def test_r_on_project_enters_rename(self):
+        profile = _make_profile(projects=[{"name": "myproj", "path": "myproj"}])
+        state = SidebarState(project_index=0)
+        state = handle_key("r", state, profile)
+        assert state.mode == SidebarMode.RENAME_INPUT
+        assert state.rename_target == "project:0"
+        assert state.rename_buffer == "myproj"
+
+    def test_r_on_session_enters_rename_with_label(self):
+        profile = _make_profile(projects=[{"name": "myproj", "path": "myproj"}])
+        state = SidebarState(
+            project_index=1,  # session is at flat index 1
+            active_windows={"myproj:abc123": "myproj"},
+            session_labels={"myproj:abc123": "Fix login bug"},
+        )
+        state = handle_key("r", state, profile)
+        assert state.mode == SidebarMode.RENAME_INPUT
+        assert state.rename_target == "session:myproj:abc123"
+        assert state.rename_buffer == "Fix login bug"
+
+    def test_r_on_session_without_label_uses_window_name(self):
+        profile = _make_profile(projects=[{"name": "myproj", "path": "myproj"}])
+        state = SidebarState(
+            project_index=1,
+            active_windows={"myproj:abc123": "myproj"},
+        )
+        state = handle_key("r", state, profile)
+        assert state.mode == SidebarMode.RENAME_INPUT
+        assert state.rename_buffer == "myproj:abc123"
+
+    def test_r_on_add_project_does_nothing(self):
+        profile = _make_profile(projects=[{"name": "myproj", "path": "myproj"}])
+        state = SidebarState(project_index=1)  # flat idx 1 = add_project (no sessions)
+        state = handle_key("r", state, profile)
+        assert state.mode == SidebarMode.PROJECT_LIST
+
+
+class TestRenameTyping:
+    """Tests for key handling within RENAME_INPUT mode."""
+
+    def test_printable_char_appends(self):
+        profile = _make_profile(projects=[{"name": "myproj", "path": "myproj"}])
+        state = SidebarState(
+            mode=SidebarMode.RENAME_INPUT,
+            rename_buffer="hel",
+            rename_target="project:0",
+        )
+        state = handle_key("l", state, profile)
+        assert state.rename_buffer == "hell"
+
+    def test_backspace_removes_last(self):
+        profile = _make_profile(projects=[{"name": "myproj", "path": "myproj"}])
+        state = SidebarState(
+            mode=SidebarMode.RENAME_INPUT,
+            rename_buffer="hello",
+            rename_target="project:0",
+        )
+        state = handle_key("\x7f", state, profile)
+        assert state.rename_buffer == "hell"
+
+    def test_q_key_appends_q_not_quit(self):
+        profile = _make_profile(projects=[{"name": "myproj", "path": "myproj"}])
+        state = SidebarState(
+            mode=SidebarMode.RENAME_INPUT,
+            rename_buffer="m",
+            rename_target="project:0",
+        )
+        state = handle_key("q", state, profile)
+        assert state.mode == SidebarMode.RENAME_INPUT
+        assert state.rename_buffer == "mq"
+
+    def test_esc_cancels_rename(self):
+        profile = _make_profile(projects=[{"name": "myproj", "path": "myproj"}])
+        state = SidebarState(
+            mode=SidebarMode.RENAME_INPUT,
+            rename_buffer="newname",
+            rename_target="project:0",
+        )
+        import readchar
+        state = handle_key(readchar.key.ESC, state, profile)
+        assert state.mode == SidebarMode.PROJECT_LIST
+        assert state.rename_buffer == ""
+        assert state.rename_target is None
+
+
+class TestRenameApply:
+    """Tests for applying renames via Enter."""
+
+    def test_enter_on_session_sets_label_and_manual(self):
+        profile = _make_profile(projects=[{"name": "myproj", "path": "myproj"}])
+        state = SidebarState(
+            mode=SidebarMode.RENAME_INPUT,
+            rename_buffer="My Custom Label",
+            rename_target="session:myproj:abc123",
+            active_windows={"myproj:abc123": "myproj"},
+        )
+        state = handle_key("\r", state, profile)
+        assert state.mode == SidebarMode.PROJECT_LIST
+        assert state.session_labels["myproj:abc123"] == "My Custom Label"
+        assert "myproj:abc123" in state.manual_labels
+
+    def test_enter_on_project_updates_name(self):
+        profile = _make_profile(projects=[{"name": "oldname", "path": "oldname"}])
+        state = SidebarState(
+            mode=SidebarMode.RENAME_INPUT,
+            rename_buffer="newname",
+            rename_target="project:0",
+            active_windows={"oldname:abc123": "oldname"},
+        )
+        state = handle_key("\r", state, profile)
+        assert state.mode == SidebarMode.PROJECT_LIST
+        assert profile.projects[0].name == "newname"
+        assert state.active_windows["oldname:abc123"] == "newname"
+
+    def test_enter_with_empty_buffer_cancels(self):
+        profile = _make_profile(projects=[{"name": "myproj", "path": "myproj"}])
+        state = SidebarState(
+            mode=SidebarMode.RENAME_INPUT,
+            rename_buffer="   ",
+            rename_target="session:myproj:abc123",
+            active_windows={"myproj:abc123": "myproj"},
+        )
+        state = handle_key("\r", state, profile)
+        assert state.mode == SidebarMode.PROJECT_LIST
+        assert "myproj:abc123" not in state.session_labels
+
+
+class TestManualLabelsSkip:
+    """Tests that _resolve_session_labels skips manually labeled windows."""
+
+    def test_resolve_skips_manual_labels(self):
+        profile = _make_profile(projects=[{"name": "myproj", "path": "myproj"}])
+        state = SidebarState(
+            active_windows={"myproj:abc123": "myproj"},
+            session_labels={"myproj:abc123": "My Manual Label"},
+            manual_labels={"myproj:abc123"},
+        )
+        # Call resolve — should NOT overwrite the manual label
+        _resolve_session_labels(state, profile, poller=None)
+        assert state.session_labels["myproj:abc123"] == "My Manual Label"
+
+
+class TestRenameRender:
+    """Tests for RENAME_INPUT mode rendering."""
+
+    def test_rename_project_shows_rename_field(self):
+        profile = _make_profile(projects=[{"name": "myproj", "path": "myproj"}])
+        state = SidebarState(
+            mode=SidebarMode.RENAME_INPUT,
+            project_index=0,
+            rename_buffer="newna",
+            rename_target="project:0",
+        )
+        output = _render_to_str(profile, state)
+        assert "renaming: newna|" in output
+
+    def test_rename_session_shows_rename_field(self):
+        profile = _make_profile(projects=[{"name": "myproj", "path": "myproj"}])
+        state = SidebarState(
+            mode=SidebarMode.RENAME_INPUT,
+            project_index=1,
+            rename_buffer="my label",
+            rename_target="session:myproj:abc123",
+            active_windows={"myproj:abc123": "myproj"},
+        )
+        output = _render_to_str(profile, state)
+        assert "renaming: my label|" in output
+
+
+class TestPruneManualLabels:
+    """Test that _prune_dead_windows cleans up manual_labels."""
+
+    def test_prune_removes_manual_labels(self):
+        state = SidebarState(
+            active_windows={"dead:abc": "proj"},
+            session_labels={"dead:abc": "My Label"},
+            manual_labels={"dead:abc"},
+        )
+
+        # Mock tmux_session with no windows
+        class FakeTmux:
+            @property
+            def windows(self):
+                return []  # no live windows
+
+        _prune_dead_windows(state, FakeTmux())
+        assert "dead:abc" not in state.active_windows
+        assert "dead:abc" not in state.session_labels
+        assert "dead:abc" not in state.manual_labels
