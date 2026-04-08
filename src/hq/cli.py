@@ -128,18 +128,29 @@ def inspect(
 
 @app.command("_sidebar", hidden=True)
 def _sidebar_cmd(
-    profile_name: Annotated[str, typer.Argument(help="Profile to display in sidebar")],
+    profile_name: Annotated[Optional[str], typer.Argument(help="Profile to display")] = None,
+    all_profiles: Annotated[bool, typer.Option("--all", help="Show all profiles")] = False,
 ) -> None:
     """Internal: run the sidebar TUI for a profile. Called by the launcher."""
     from hq.config import find_profile, load_config
     from hq.sidebar import run_sidebar
 
-    config = load_config()
-    profile = find_profile(config, profile_name)
-    if profile is None:
-        console.print(f"[red]Error:[/] Profile {profile_name.upper()} not found.")
-        raise typer.Exit(1)
-    run_sidebar(profile)
+    if all_profiles:
+        config = load_config()
+        if not config.profiles:
+            console.print("[red]Error:[/] No profiles configured.")
+            raise typer.Exit(1)
+        run_sidebar(config.profiles[0], all_profiles=config.profiles)
+    else:
+        if profile_name is None:
+            console.print("[red]Error:[/] Profile name required (or use --all).")
+            raise typer.Exit(1)
+        config = load_config()
+        profile = find_profile(config, profile_name)
+        if profile is None:
+            console.print(f"[red]Error:[/] Profile {profile_name.upper()} not found.")
+            raise typer.Exit(1)
+        run_sidebar(profile)
 
 
 def entry_point() -> None:

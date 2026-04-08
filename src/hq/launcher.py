@@ -55,11 +55,11 @@ async def _create_hq_window(
     # Split: new pane on LEFT (before=True) — Pitfall 1: async_split_pane returns the NEW left session
     left_session = await right_session.async_split_pane(vertical=True, before=True)
 
-    # Approximate 30/70 split (D-17) — Pitfall 5: refresh session ref after split
+    # Approximate 60/40 split — Pitfall 5: refresh session ref after split
     right_session_refreshed = app.get_session_by_id(right_session.session_id)
     if right_session_refreshed is not None:
         grid = right_session_refreshed.grid_size
-        sidebar_cols = max(30, int(grid.width * 0.30))
+        sidebar_cols = max(30, int(grid.width * 0.60))
         left_session.preferred_size = iterm2.util.Size(sidebar_cols, grid.height)
         await tab.async_update_layout()
 
@@ -128,7 +128,7 @@ async def _reattach_hq_window(
     right_session_refreshed = app.get_session_by_id(right_session.session_id)
     if right_session_refreshed is not None:
         grid = right_session_refreshed.grid_size
-        sidebar_cols = max(30, int(grid.width * 0.30))
+        sidebar_cols = max(30, int(grid.width * 0.60))
         left_session.preferred_size = iterm2.util.Size(sidebar_cols, grid.height)
         await tab.async_update_layout()
 
@@ -266,10 +266,85 @@ def launch_profile(profile_name: str) -> None:
             iterm2.run_until_complete(_launch, True)
 
 
+def launch_all_profiles() -> None:
+    """Launch a single HQ window showing all profiles in one sidebar."""
+    import iterm2
+
+    if not run_doctor_gate():
+        Console().print(
+            "[bold red]hq doctor[/bold red] checks failed — fix the issues above before launching.\n"
+            "Run [bold]hq doctor[/bold] to see current status."
+        )
+        raise SystemExit(1)
+
+    config = load_config()
+    if not config.profiles:
+        Console().print("No profiles configured.")
+        raise SystemExit(0)
+
+    async def _launch(connection: iterm2.Connection) -> None:
+        await _create_all_profiles_window(connection, config.profiles)
+
+    iterm2.run_until_complete(_launch, True)
+
+
+async def _create_all_profiles_window(
+    connection: "iterm2.Connection", profiles: list["Profile"]
+) -> None:
+    """Create split-pane iTerm2 window with multi-profile sidebar and tmux sessions."""
+    import iterm2
+    import libtmux
+    import sys
+    import time
+
+    app = await iterm2.async_get_app(connection)
+    window = await iterm2.Window.async_create(connection)
+    tab = window.current_tab
+    right_session = tab.current_session
+
+    await window.async_set_variable("user.hq_profile", "__ALL__")
+
+    left_session = await right_session.async_split_pane(vertical=True, before=True)
+
+    # 30/70 split
+    right_session_refreshed = app.get_session_by_id(right_session.session_id)
+    if right_session_refreshed is not None:
+        grid = right_session_refreshed.grid_size
+        sidebar_cols = max(30, int(grid.width * 0.30))
+        left_session.preferred_size = iterm2.util.Size(sidebar_cols, grid.height)
+        await tab.async_update_layout()
+
+    # Start sidebar with --all flag
+    hq_bin = Path(sys.executable).parent / "hq"
+    await left_session.async_send_text(f"{hq_bin} _sidebar --all\n")
+
+    # Create tmux sessions for ALL profiles (skip existing ones for reattach support)
+    try:
+        server = libtmux.Server()
+        for prof in profiles:
+            tmux_name = f"hq-{prof.name}"
+            existing = list(server.sessions.filter(session_name=tmux_name))
+            if not existing:
+                server.new_session(
+                    session_name=tmux_name,
+                    window_name="__hq_welcome__",
+                    detach=True,
+                )
+    except Exception:
+        pass
+
+    # Attach right pane to first profile's tmux session
+    first_tmux = f"hq-{profiles[0].name}"
+    await right_session.async_send_text(f"tmux attach -t {first_tmux}\n")
+
+    time.sleep(0.5)
+
+
 def launch_picker() -> None:
     """Show interactive profile picker and launch selected profile (D-07).
 
     Bare `hq` (no argument) calls this to let the user choose a profile.
+    When 2+ profiles exist, option "0" launches all profiles in one window.
     """
     console = Console()
     config = load_config()
@@ -282,6 +357,12 @@ def launch_picker() -> None:
 
     # Display profiles per UI-SPEC profile picker layout
     console.print("\nAvailable profiles:\n")
+
+    # Show "launch all" option when 2+ profiles exist
+    has_all_option = len(config.profiles) >= 2
+    if has_all_option:
+        console.print("  0. Launch all profiles\n")
+
     for i, prof in enumerate(config.profiles):
         rc = rich_color(prof.color)
         num = i + 1
@@ -291,8 +372,15 @@ def launch_picker() -> None:
         )
 
     console.print()
-    # Simple numbered or name selection (per RESEARCH Open Question 1)
-    choice = Prompt.ask("Select profile (number or name)")
+    if has_all_option:
+        choice = Prompt.ask("Select profile (number, name, or 0 for all)")
+    else:
+        choice = Prompt.ask("Select profile (number or name)")
+
+    # Check for "all" option
+    if has_all_option and choice.strip().lower() in ("0", "all"):
+        launch_all_profiles()
+        return
 
     # Try as number first
     try:
