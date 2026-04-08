@@ -67,6 +67,8 @@ class SidebarState:
     rename_buffer: str = ""                # text being typed during rename
     rename_target: str | None = None       # "session:{window_name}" or "project:{flat_index}"
     manual_labels: set[str] = field(default_factory=set)  # window names with manually set labels
+    nav_level: int = 0                     # 0=project level, 1=session level
+    session_index: int = 0                 # which session under current project is selected
 
 
 # ---------------------------------------------------------------------------
@@ -93,6 +95,21 @@ def _build_flat_items(
                 items.append(("session", wname))
     items.append(("add_project", -1))
     return items
+
+
+def _get_project_sessions(
+    profile: Profile,
+    active_windows: dict[str, str],
+    project_index: int,
+) -> list[str]:
+    """Return list of window names for sessions belonging to the project at project_index.
+
+    Returns an empty list if project_index is out of range or the project has no sessions.
+    """
+    if project_index < 0 or project_index >= len(profile.projects):
+        return []
+    proj = profile.projects[project_index]
+    return [wname for wname, pname in active_windows.items() if pname == proj.name]
 
 
 # ---------------------------------------------------------------------------
@@ -197,9 +214,9 @@ def render_sidebar(profile: Profile, state: SidebarState | int) -> RenderableTyp
             )
             footer_lines.append(Text.from_markup(f"[dim]{line}[/dim]"))
 
-    # Help footer — updated for Phase 3 to include Esc  back (per UI-SPEC Copywriting Contract)
+    # Help footer — h/l for hierarchy, j/k for list traversal
     footer = Text(
-        "j/k  navigate   Enter  select   r  rename   n  name   Esc  back   q  quit",
+        "j/k nav  h/l level  Enter select  r rename  n name  Esc back  q quit",
         style="dim",
     )
 
@@ -235,62 +252,57 @@ def _render_rename_input(
     state: SidebarState,
 ) -> None:
     """Render RENAME_INPUT mode: project list with inline text field on the rename target row."""
-    flat = _build_flat_items(profile, state.active_windows)
-
-    # Determine which flat_idx is being renamed (cursor stays on the selected row)
-    rename_flat_idx = state.project_index
-
+    # Render project nodes
     project_nodes: dict[int, object] = {}
-    for item_type, item_value in flat:
-        if item_type == "project":
-            proj_idx = int(item_value)
-            flat_idx = flat.index(("project", proj_idx))
-            proj = profile.projects[proj_idx]
-            if flat_idx == rename_flat_idx and state.rename_target and state.rename_target.startswith("project:"):
-                label = f"[bold]> \\[renaming: {state.rename_buffer}|][/bold]"
-            else:
-                is_selected = state.project_index == flat_idx
-                if is_selected:
-                    label = f"[bold]> {proj.name}[/bold]"
-                else:
-                    label = f"[bold]  {proj.name}[/bold]"
-            node = tree.add(label)
-            project_nodes[proj_idx] = node
-
-    # Session nodes (same logic as _render_project_list but with rename overlay)
-    for flat_idx, (item_type, item_value) in enumerate(flat):
-        if item_type != "session":
-            continue
-        wname = str(item_value)
-        pname = state.active_windows[wname]
-        proj_idx_for_session = None
-        for pi, proj in enumerate(profile.projects):
-            if proj.name == pname:
-                proj_idx_for_session = pi
-                break
-        if proj_idx_for_session is None:
-            continue
-
-        agent_status = state.agent_statuses.get(wname, AgentStatus.OFFLINE)
-        badge = BADGE[agent_status]
-        display_label = state.session_labels.get(wname)
-
-        if flat_idx == rename_flat_idx and state.rename_target and state.rename_target.startswith("session:"):
-            session_label = f"[bold]{badge} \\[renaming: {state.rename_buffer}|][/bold]"
+    for proj_idx, proj in enumerate(profile.projects):
+        is_rename_target = (
+            state.rename_target is not None
+            and state.rename_target.startswith("project:")
+            and state.project_index == proj_idx
+        )
+        if is_rename_target:
+            label = f"[bold]> \\[renaming: {state.rename_buffer}|][/bold]"
         else:
-            if display_label is not None:
-                node_text = f"{pname}: {display_label}"
-            else:
-                node_text = wname
-            is_selected = state.project_index == flat_idx
+            is_selected = state.project_index == proj_idx
             if is_selected:
-                session_label = f"[bold]{badge} {node_text}[/bold]"
+                label = f"[bold]> {proj.name}[/bold]"
             else:
-                session_label = f"{badge} {node_text}"
+                label = f"[bold]  {proj.name}[/bold]"
+        node = tree.add(label)
+        project_nodes[proj_idx] = node
 
-        project_node = project_nodes.get(proj_idx_for_session)
-        if project_node is not None:
-            project_node.add(session_label)  # type: ignore[attr-defined]
+    # Session nodes with rename overlay
+    for proj_idx, proj in enumerate(profile.projects):
+        sessions = _get_project_sessions(profile, state.active_windows, proj_idx)
+        for sess_i, wname in enumerate(sessions):
+            agent_status = state.agent_statuses.get(wname, AgentStatus.OFFLINE)
+            badge = BADGE[agent_status]
+            display_label = state.session_labels.get(wname)
+
+            is_rename_target = (
+                state.rename_target is not None
+                and state.rename_target == f"session:{wname}"
+            )
+            if is_rename_target:
+                session_label = f"[bold]{badge} \\[renaming: {state.rename_buffer}|][/bold]"
+            else:
+                if display_label is not None:
+                    node_text = f"{proj.name}: {display_label}"
+                else:
+                    node_text = wname
+                is_selected = (
+                    state.nav_level == 1
+                    and state.project_index == proj_idx
+                    and state.session_index == sess_i
+                )
+                if is_selected:
+                    session_label = f"[bold]{badge} {node_text}[/bold]"
+                else:
+                    session_label = f"{badge} {node_text}"
+
+            project_node = project_nodes.get(proj_idx)
+            if project_node is not None:
+                project_node.add(session_label)  # type: ignore[attr-defined]
 
     # [+] Add project row (non-interactive in rename mode)
     tree.add("[dim]  [+] Add project[/dim]")
@@ -301,59 +313,57 @@ def _render_project_list(
     profile: Profile,
     state: SidebarState,
 ) -> None:
-    """Render PROJECT_LIST mode: flat project list with optional session nodes."""
-    flat = _build_flat_items(profile, state.active_windows)
+    """Render PROJECT_LIST mode: hierarchical project list with session nodes.
 
-    # First pass: build project-level Tree nodes and record their positions
+    Uses nav_level to determine which hierarchy level is active:
+      - nav_level 0: project_index selects among projects (and add_project)
+      - nav_level 1: session_index selects among sessions under the current project
+    """
+    # Total navigable items at project level: projects + add_project button
+    num_projects = len(profile.projects)
+    is_on_add_project = state.nav_level == 0 and state.project_index == num_projects
+
+    # Render project nodes
     project_nodes: dict[int, object] = {}
-    for item_type, item_value in flat:
-        if item_type == "project":
-            proj_idx = int(item_value)
-            flat_idx = flat.index(("project", proj_idx))
-            proj = profile.projects[proj_idx]
-            is_selected = state.project_index == flat_idx
-            if is_selected:
-                label = f"[bold]> {proj.name}[/bold]"
-            else:
-                label = f"[bold]  {proj.name}[/bold]"
-            node = tree.add(label)
-            project_nodes[proj_idx] = node
-
-    # Second pass: add session nodes as children under their project nodes
-    for flat_idx, (item_type, item_value) in enumerate(flat):
-        if item_type != "session":
-            continue
-        wname = str(item_value)
-        pname = state.active_windows[wname]
-        # Find which project index owns this session
-        proj_idx_for_session = None
-        for pi, proj in enumerate(profile.projects):
-            if proj.name == pname:
-                proj_idx_for_session = pi
-                break
-        if proj_idx_for_session is None:
-            continue
-        is_selected = state.project_index == flat_idx
-        # Dynamic status badge per D-06, UI-SPEC Session Nodes
-        agent_status = state.agent_statuses.get(wname, AgentStatus.OFFLINE)
-        badge = BADGE[agent_status]
-        # Use resolved display label if available; fall back to raw window name
-        display_label = state.session_labels.get(wname)
-        if display_label is not None:
-            node_text = f"{pname}: {display_label}"
-        else:
-            node_text = wname
+    for proj_idx, proj in enumerate(profile.projects):
+        is_selected = (
+            state.nav_level == 0 and state.project_index == proj_idx
+        ) or (
+            state.nav_level == 1 and state.project_index == proj_idx
+        )
         if is_selected:
-            session_label = f"[bold]{badge} {node_text}[/bold]"
+            label = f"[bold]> {proj.name}[/bold]"
         else:
-            session_label = f"{badge} {node_text}"
-        project_node = project_nodes.get(proj_idx_for_session)
-        if project_node is not None:
-            project_node.add(session_label)  # type: ignore[attr-defined]
+            label = f"[bold]  {proj.name}[/bold]"
+        node = tree.add(label)
+        project_nodes[proj_idx] = node
+
+    # Render session nodes as children under their project nodes
+    for proj_idx, proj in enumerate(profile.projects):
+        sessions = _get_project_sessions(profile, state.active_windows, proj_idx)
+        for sess_i, wname in enumerate(sessions):
+            agent_status = state.agent_statuses.get(wname, AgentStatus.OFFLINE)
+            badge = BADGE[agent_status]
+            display_label = state.session_labels.get(wname)
+            if display_label is not None:
+                node_text = f"{proj.name}: {display_label}"
+            else:
+                node_text = wname
+            is_session_selected = (
+                state.nav_level == 1
+                and state.project_index == proj_idx
+                and state.session_index == sess_i
+            )
+            if is_session_selected:
+                session_label = f"[bold]{badge} {node_text}[/bold]"
+            else:
+                session_label = f"{badge} {node_text}"
+            project_node = project_nodes.get(proj_idx)
+            if project_node is not None:
+                project_node.add(session_label)  # type: ignore[attr-defined]
 
     # Render the [+] Add project sentinel row at the bottom
-    add_project_flat_idx = len(flat) - 1  # always the last item
-    if state.project_index == add_project_flat_idx:
+    if is_on_add_project:
         tree.add("[bold]> [+] Add project[/bold]")
     else:
         tree.add("[dim]  [+] Add project[/dim]")
@@ -544,27 +554,59 @@ def handle_key(
     when tmux_session is provided.
     """
     flat = _build_flat_items(profile, state.active_windows)
+    num_projects = len(profile.projects)
 
     if state.mode == SidebarMode.PROJECT_LIST:
         if key in ("j", readchar.key.DOWN):
-            max_idx = max(0, len(flat) - 1)
-            state.project_index = min(state.project_index + 1, max_idx)
+            if state.nav_level == 0:
+                # Navigate within project level (projects + add_project button)
+                max_idx = num_projects  # add_project is at index num_projects
+                state.project_index = min(state.project_index + 1, max_idx)
+            elif state.nav_level == 1:
+                # Navigate within sessions of the current project
+                sessions = _get_project_sessions(profile, state.active_windows, state.project_index)
+                max_sess = max(0, len(sessions) - 1)
+                state.session_index = min(state.session_index + 1, max_sess)
 
         elif key in ("k", readchar.key.UP):
-            state.project_index = max(state.project_index - 1, 0)
+            if state.nav_level == 0:
+                state.project_index = max(state.project_index - 1, 0)
+            elif state.nav_level == 1:
+                state.session_index = max(state.session_index - 1, 0)
+
+        elif key in ("l", readchar.key.RIGHT):
+            # Drill into sessions of the current project
+            if state.nav_level == 0 and state.project_index < num_projects:
+                sessions = _get_project_sessions(profile, state.active_windows, state.project_index)
+                if sessions:
+                    state.nav_level = 1
+                    state.session_index = 0
+
+        elif key in ("h", readchar.key.LEFT):
+            # Go back up to project level
+            if state.nav_level == 1:
+                state.nav_level = 0
+                state.session_index = 0
 
         elif key in ("\r", "\n"):
-            if state.project_index < len(flat):
-                item_type, item_value = flat[state.project_index]
-                if item_type == "project":
-                    # Transition to PROJECT_MENU — remap flat index to project index
-                    state.project_index = int(item_value)
+            if state.nav_level == 0:
+                if state.project_index < num_projects:
+                    # Enter on a project -> PROJECT_MENU
                     state.mode = SidebarMode.PROJECT_MENU
                     state.menu_index = 0
-                elif item_type == "session":
-                    # Switch right panel to this tmux window (D-11)
+                elif state.project_index == num_projects:
+                    # Enter on add_project -> ADD_PROJECT folder browser
+                    root_path = Path(profile.root).expanduser().resolve()
+                    state.mode = SidebarMode.ADD_PROJECT
+                    state.browser_path = root_path
+                    state.browser_entries = _scan_directories(root_path, profile)
+                    state.browser_index = 0
+            elif state.nav_level == 1:
+                # Enter on a session -> switch tmux window
+                sessions = _get_project_sessions(profile, state.active_windows, state.project_index)
+                if sessions and state.session_index < len(sessions):
+                    wname = sessions[state.session_index]
                     if tmux_session is not None:
-                        wname = str(item_value)
                         try:
                             wins = tmux_session.windows.filter(window_name=wname)
                             for win in wins:
@@ -572,40 +614,31 @@ def handle_key(
                                 break
                         except Exception:
                             pass
-                elif item_type == "add_project":
-                    # Transition to ADD_PROJECT folder browser mode
-                    root_path = Path(profile.root).expanduser().resolve()
-                    state.mode = SidebarMode.ADD_PROJECT
-                    state.browser_path = root_path
-                    state.browser_entries = _scan_directories(root_path, profile)
-                    state.browser_index = 0
 
         elif key == "r":
-            if state.project_index < len(flat):
-                item_type, item_value = flat[state.project_index]
-                if item_type == "session":
-                    wname = str(item_value)
+            if state.nav_level == 1:
+                sessions = _get_project_sessions(profile, state.active_windows, state.project_index)
+                if sessions and state.session_index < len(sessions):
+                    wname = sessions[state.session_index]
                     state.rename_target = f"session:{wname}"
                     state.rename_buffer = state.session_labels.get(wname, wname)
                     state.mode = SidebarMode.RENAME_INPUT
-                elif item_type == "project":
-                    proj_idx = int(item_value)
-                    state.rename_target = f"project:{proj_idx}"
-                    state.rename_buffer = profile.projects[proj_idx].name
-                    state.mode = SidebarMode.RENAME_INPUT
-                # add_project sentinel: do nothing
+            elif state.nav_level == 0 and state.project_index < num_projects:
+                proj_idx = state.project_index
+                state.rename_target = f"project:{proj_idx}"
+                state.rename_buffer = profile.projects[proj_idx].name
+                state.mode = SidebarMode.RENAME_INPUT
 
         elif key == "n":
-            if state.project_index < len(flat):
-                item_type, item_value = flat[state.project_index]
-                if item_type == "session":
-                    wname = str(item_value)
+            if state.nav_level == 1:
+                sessions = _get_project_sessions(profile, state.active_windows, state.project_index)
+                if sessions and state.session_index < len(sessions):
+                    wname = sessions[state.session_index]
                     pname = state.active_windows.get(wname)
                     if pname:
                         proj = next((p for p in profile.projects if p.name == pname), None)
                         if proj:
                             abs_path = Path(profile.root) / proj.path
-                            # Resolve the JSONL path for this session
                             claude_dir = project_claude_dir(str(abs_path))
                             parts = wname.split(":", 1)
                             prefix = parts[1] if len(parts) == 2 else None
@@ -1056,6 +1089,10 @@ def run_sidebar(profile: Profile) -> None:
                         key = readchar.key.UP
                     elif key == "\x1b[B":
                         key = readchar.key.DOWN
+                    elif key == "\x1b[C":
+                        key = readchar.key.RIGHT
+                    elif key == "\x1b[D":
+                        key = readchar.key.LEFT
                     elif key == "\x1b":
                         key = readchar.key.ESC
                     elif key == "\r":

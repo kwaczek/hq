@@ -148,7 +148,7 @@ def test_render_sidebar_help_footer() -> None:
         projects=[{"name": "project-a", "path": "project-a"}]
     )
     output = _render_to_str(profile, selected=0)
-    assert "j/k  navigate" in output, f"Expected help footer in output:\n{output}"
+    assert "j/k nav" in output, f"Expected help footer in output:\n{output}"
 
 
 def test_render_sidebar_help_footer_full() -> None:
@@ -156,8 +156,8 @@ def test_render_sidebar_help_footer_full() -> None:
         projects=[{"name": "project-a", "path": "project-a"}]
     )
     output = _render_to_str(profile, selected=0)
-    assert "Enter  select" in output, f"Expected 'Enter  select' in output:\n{output}"
-    assert "q  quit" in output, f"Expected 'q  quit' in output:\n{output}"
+    assert "Enter select" in output, f"Expected 'Enter select' in output:\n{output}"
+    assert "q quit" in output, f"Expected 'q quit' in output:\n{output}"
 
 
 # ---------------------------------------------------------------------------
@@ -355,7 +355,7 @@ def test_render_sidebar_help_footer_updated() -> None:
     )
     state = SidebarState()
     output = _render_to_str(profile, state)
-    assert "Esc  back" in output, f"Expected 'Esc  back' in footer:\n{output}"
+    assert "Esc back" in output, f"Expected 'Esc back' in footer:\n{output}"
 
 
 def test_state_machine_project_list_to_menu() -> None:
@@ -375,12 +375,11 @@ def test_state_machine_project_list_to_menu() -> None:
 
 
 def test_state_machine_project_list_to_menu_with_sessions_offset() -> None:
-    """Enter on a non-first project remaps flat index to project index before entering PROJECT_MENU.
+    """Enter on a project uses project_index directly (hierarchical navigation).
 
-    Regression test: when preceding projects have active sessions, a project's flat-list
-    index is higher than its profile.projects index. Without the remap, _render_project_menu
-    compares state.project_index (flat) against enumerate(profile.projects) (project),
-    showing the wrong project's menu or nothing at all.
+    With hierarchical navigation, project_index always refers to the actual
+    profile.projects index. Sessions are navigated at nav_level=1, not mixed
+    into the flat list.
     """
     profile = _make_profile(
         projects=[
@@ -390,50 +389,34 @@ def test_state_machine_project_list_to_menu_with_sessions_offset() -> None:
             {"name": "prod", "path": "prod"},
         ]
     )
-    # Three projects have active sessions — flat list becomes:
-    # 0: ("project", 0)  gladly
-    # 1: ("session",  "win-gladly")
-    # 2: ("project", 1)  sql          <- flat index 2, project index 1
-    # 3: ("session",  "win-sql")
-    # 4: ("project", 2)  gooddata     <- flat index 4, project index 2
-    # 5: ("session",  "win-gooddata")
-    # 6: ("project", 3)  prod         <- flat index 6, project index 3
-    # 7: ("add_project", -1)
     active_windows = {
         "win-gladly": "gladly",
         "win-sql": "sql",
         "win-gooddata": "gooddata",
     }
 
-    # Navigate to sql (flat index 2)
-    state = SidebarState(mode=SidebarMode.PROJECT_LIST, project_index=2, active_windows=active_windows)
+    # Navigate to sql (project_index=1 directly)
+    state = SidebarState(mode=SidebarMode.PROJECT_LIST, project_index=1, active_windows=active_windows)
     result = handle_key("\r", state, profile, tmux_session=None)
     assert result.mode == SidebarMode.PROJECT_MENU
-    assert result.project_index == 1, (
-        f"project_index should be remapped to 1 (sql's profile.projects index), got {result.project_index}"
-    )
-    # Verify the rendered output shows sql's menu, not gooddata's
+    assert result.project_index == 1
     output = _render_to_str(profile, result)
     assert "> sql" in output, f"Expected sql to be selected in menu:\n{output}"
     assert "New session" in output
 
-    # Navigate to gooddata (flat index 4)
-    state = SidebarState(mode=SidebarMode.PROJECT_LIST, project_index=4, active_windows=active_windows)
+    # Navigate to gooddata (project_index=2 directly)
+    state = SidebarState(mode=SidebarMode.PROJECT_LIST, project_index=2, active_windows=active_windows)
     result = handle_key("\r", state, profile, tmux_session=None)
     assert result.mode == SidebarMode.PROJECT_MENU
-    assert result.project_index == 2, (
-        f"project_index should be remapped to 2 (gooddata's profile.projects index), got {result.project_index}"
-    )
+    assert result.project_index == 2
     output = _render_to_str(profile, result)
     assert "> gooddata" in output, f"Expected gooddata to be selected in menu:\n{output}"
 
-    # Navigate to prod (flat index 6, no session)
-    state = SidebarState(mode=SidebarMode.PROJECT_LIST, project_index=6, active_windows=active_windows)
+    # Navigate to prod (project_index=3 directly)
+    state = SidebarState(mode=SidebarMode.PROJECT_LIST, project_index=3, active_windows=active_windows)
     result = handle_key("\r", state, profile, tmux_session=None)
     assert result.mode == SidebarMode.PROJECT_MENU
-    assert result.project_index == 3, (
-        f"project_index should be remapped to 3 (prod's profile.projects index), got {result.project_index}"
-    )
+    assert result.project_index == 3
     output = _render_to_str(profile, result)
     assert "> prod" in output, f"Expected prod to be selected in menu:\n{output}"
 
@@ -1241,7 +1224,9 @@ class TestRenameEntry:
     def test_r_on_session_enters_rename_with_label(self):
         profile = _make_profile(projects=[{"name": "myproj", "path": "myproj"}])
         state = SidebarState(
-            project_index=1,  # session is at flat index 1
+            project_index=0,
+            nav_level=1,       # session level
+            session_index=0,   # first session
             active_windows={"myproj:abc123": "myproj"},
             session_labels={"myproj:abc123": "Fix login bug"},
         )
@@ -1253,7 +1238,9 @@ class TestRenameEntry:
     def test_r_on_session_without_label_uses_window_name(self):
         profile = _make_profile(projects=[{"name": "myproj", "path": "myproj"}])
         state = SidebarState(
-            project_index=1,
+            project_index=0,
+            nav_level=1,       # session level
+            session_index=0,   # first session
             active_windows={"myproj:abc123": "myproj"},
         )
         state = handle_key("r", state, profile)
@@ -1262,7 +1249,8 @@ class TestRenameEntry:
 
     def test_r_on_add_project_does_nothing(self):
         profile = _make_profile(projects=[{"name": "myproj", "path": "myproj"}])
-        state = SidebarState(project_index=1)  # flat idx 1 = add_project (no sessions)
+        # project_index=1 with 1 project = add_project button
+        state = SidebarState(project_index=1)
         state = handle_key("r", state, profile)
         assert state.mode == SidebarMode.PROJECT_LIST
 
@@ -1451,7 +1439,9 @@ class TestNKeyAiNaming:
         )
         state = SidebarState(
             mode=SidebarMode.PROJECT_LIST,
-            project_index=1,  # flat index 1 = session under myproject
+            project_index=0,   # project index
+            nav_level=1,       # session level
+            session_index=0,   # first session
             active_windows={"myproject:abc123": "myproject"},
         )
 
@@ -1505,11 +1495,11 @@ class TestNKeyAiNaming:
         mock_request.assert_not_called()
 
     def test_footer_includes_n_name_hint(self) -> None:
-        """Footer text includes 'n  name' hint."""
+        """Footer text includes 'n name' hint."""
         profile = _make_profile(projects=[{"name": "my-app", "path": "my-app"}])
         state = SidebarState()
         output = _render_to_str(profile, state)
-        assert "n  name" in output, f"Expected 'n  name' in footer:\n{output}"
+        assert "n name" in output, f"Expected 'n name' in footer:\n{output}"
 
     def test_resolve_session_labels_skips_pending_windows(self) -> None:
         """_resolve_session_labels skips windows where is_pending returns True."""
@@ -1543,3 +1533,218 @@ class TestNKeyAiNaming:
             _resolve_session_labels(state, profile, poller=None)
 
         assert state.session_labels.get("myproject:abc123") == "fix auth bug"
+
+
+# ---------------------------------------------------------------------------
+# Hierarchical navigation (Issue #1)
+# ---------------------------------------------------------------------------
+
+
+class TestHierarchicalNavigation:
+    """Tests for hierarchical left/right and up/down navigation."""
+
+    def test_sidebar_state_has_nav_level_and_session_index(self):
+        """SidebarState has nav_level and session_index fields."""
+        state = SidebarState()
+        assert state.nav_level == 0
+        assert state.session_index == 0
+
+    def test_up_down_at_project_level_skips_sessions(self):
+        """j/k at nav_level=0 moves between projects only, not into sessions."""
+        profile = _make_profile(
+            projects=[
+                {"name": "proj-a", "path": "proj-a"},
+                {"name": "proj-b", "path": "proj-b"},
+            ]
+        )
+        state = SidebarState(
+            project_index=0,
+            active_windows={"proj-a:abc": "proj-a", "proj-b:def": "proj-b"},
+        )
+        # j moves to proj-b (index 1), not into proj-a's session
+        result = handle_key("j", state, profile)
+        assert result.project_index == 1
+        assert result.nav_level == 0
+
+    def test_right_enters_session_level(self):
+        """Right arrow / 'l' drills into sessions of the current project."""
+        import readchar as rc
+
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}]
+        )
+        state = SidebarState(
+            project_index=0,
+            active_windows={"myproj:abc": "myproj"},
+        )
+        result = handle_key(rc.key.RIGHT, state, profile)
+        assert result.nav_level == 1
+        assert result.session_index == 0
+
+    def test_right_with_l_key_enters_session_level(self):
+        """'l' key also drills into sessions."""
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}]
+        )
+        state = SidebarState(
+            project_index=0,
+            active_windows={"myproj:abc": "myproj"},
+        )
+        result = handle_key("l", state, profile)
+        assert result.nav_level == 1
+        assert result.session_index == 0
+
+    def test_right_on_project_without_sessions_is_noop(self):
+        """Right on a project with no sessions does nothing."""
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}]
+        )
+        state = SidebarState(project_index=0, active_windows={})
+        result = handle_key("l", state, profile)
+        assert result.nav_level == 0
+
+    def test_right_on_add_project_is_noop(self):
+        """Right on the add_project sentinel does nothing."""
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}]
+        )
+        state = SidebarState(project_index=1)  # add_project
+        result = handle_key("l", state, profile)
+        assert result.nav_level == 0
+
+    def test_left_returns_to_project_level(self):
+        """Left arrow / 'h' returns from session level to project level."""
+        import readchar as rc
+
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}]
+        )
+        state = SidebarState(
+            project_index=0,
+            nav_level=1,
+            session_index=0,
+            active_windows={"myproj:abc": "myproj"},
+        )
+        result = handle_key(rc.key.LEFT, state, profile)
+        assert result.nav_level == 0
+        assert result.session_index == 0
+
+    def test_left_with_h_key_returns_to_project_level(self):
+        """'h' key also returns to project level."""
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}]
+        )
+        state = SidebarState(
+            project_index=0,
+            nav_level=1,
+            session_index=0,
+            active_windows={"myproj:abc": "myproj"},
+        )
+        result = handle_key("h", state, profile)
+        assert result.nav_level == 0
+
+    def test_left_at_project_level_is_noop(self):
+        """Left at nav_level=0 does nothing."""
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}]
+        )
+        state = SidebarState(project_index=0, nav_level=0)
+        result = handle_key("h", state, profile)
+        assert result.nav_level == 0
+        assert result.project_index == 0
+
+    def test_up_down_at_session_level_navigates_sessions(self):
+        """j/k at nav_level=1 moves between sessions, not projects."""
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}]
+        )
+        state = SidebarState(
+            project_index=0,
+            nav_level=1,
+            session_index=0,
+            active_windows={"myproj:abc": "myproj", "myproj:def": "myproj"},
+        )
+        result = handle_key("j", state, profile)
+        assert result.session_index == 1
+        assert result.project_index == 0  # stays on same project
+
+        result = handle_key("k", result, profile)
+        assert result.session_index == 0
+
+    def test_session_level_j_clamps_at_last(self):
+        """j at the last session stays clamped."""
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}]
+        )
+        state = SidebarState(
+            project_index=0,
+            nav_level=1,
+            session_index=0,
+            active_windows={"myproj:abc": "myproj"},
+        )
+        result = handle_key("j", state, profile)
+        assert result.session_index == 0  # only 1 session, stays at 0
+
+    def test_session_level_k_clamps_at_first(self):
+        """k at session_index=0 stays clamped."""
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}]
+        )
+        state = SidebarState(
+            project_index=0,
+            nav_level=1,
+            session_index=0,
+            active_windows={"myproj:abc": "myproj"},
+        )
+        result = handle_key("k", state, profile)
+        assert result.session_index == 0
+
+    def test_enter_on_session_at_session_level(self):
+        """Enter at session level triggers tmux window select."""
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}]
+        )
+        state = SidebarState(
+            project_index=0,
+            nav_level=1,
+            session_index=0,
+            active_windows={"myproj:abc": "myproj"},
+        )
+        # Without tmux, it just doesn't crash
+        result = handle_key("\r", state, profile, tmux_session=None)
+        assert result.nav_level == 1  # stays at session level
+
+    def test_project_level_j_includes_add_project(self):
+        """j at project level can reach the add_project sentinel."""
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}]
+        )
+        state = SidebarState(project_index=0)
+        result = handle_key("j", state, profile)
+        assert result.project_index == 1  # add_project sentinel
+
+        # j again stays clamped at add_project
+        result = handle_key("j", result, profile)
+        assert result.project_index == 1
+
+    def test_render_shows_selected_session_bold(self):
+        """Session at nav_level=1 with matching session_index renders bold."""
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}]
+        )
+        state = SidebarState(
+            project_index=0,
+            nav_level=1,
+            session_index=0,
+            active_windows={"myproj:abc": "myproj"},
+        )
+        output = _render_to_str(profile, state)
+        assert "> myproj" in output  # project is also highlighted
+        assert "myproj:abc" in output
+
+    def test_footer_includes_h_l_level_hint(self):
+        """Footer text includes 'h/l level' hint."""
+        profile = _make_profile(projects=[{"name": "my-app", "path": "my-app"}])
+        state = SidebarState()
+        output = _render_to_str(profile, state)
+        assert "h/l level" in output, f"Expected 'h/l level' in footer:\n{output}"
