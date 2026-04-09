@@ -3765,3 +3765,42 @@ class TestCodexBadgeRendering:
         assert "◆" not in result, f"Unexpected diamond in summary:\n{result}"
         assert "●" in result
         assert "○" in result
+
+
+# ---------------------------------------------------------------------------
+# Dirty-flag tests
+# ---------------------------------------------------------------------------
+
+
+def test_dirty_flag_initial_state_is_true() -> None:
+    """A freshly created SidebarState has _dirty=True so the first render happens."""
+    state = SidebarState()
+    assert state._dirty is True, f"Expected _dirty=True on fresh state, got {state._dirty}"
+
+
+def test_dirty_flag_set_by_handle_key() -> None:
+    """handle_key sets _dirty=True so the main loop re-renders after a keypress."""
+    profile = _make_profile(
+        projects=[{"name": "myproject", "path": "myproject"}],
+    )
+    state = SidebarState(_dirty=False)
+    result = handle_key("j", state, profile)
+    assert result._dirty is True, f"Expected _dirty=True after handle_key, got {result._dirty}"
+
+
+def test_dirty_flag_set_by_handle_key_multi() -> None:
+    """handle_key dispatches to _handle_key_multi in multi-mode and also sets _dirty=True."""
+    prof_a = _make_profile(name="PROF_A", color="blue", projects=[
+        {"name": "proj-a1", "path": "proj-a1"},
+    ])
+    prof_b = _make_profile(name="PROF_B", color="green", projects=[
+        {"name": "proj-b1", "path": "proj-b1"},
+    ])
+    state = SidebarState(
+        multi_mode=True,
+        profiles=[prof_a, prof_b],
+        project_index=0,
+        _dirty=False,
+    )
+    result = handle_key("j", state, prof_a)
+    assert result._dirty is True, f"Expected _dirty=True after multi-mode handle_key, got {result._dirty}"
