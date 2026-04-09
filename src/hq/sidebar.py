@@ -80,6 +80,7 @@ class SidebarState:
     nav_level: int = 0                     # 0=project level, 1=session level
     session_index: int = 0                 # which session under current project is selected
     marquee_tick: int = 0                  # tick counter for marquee animation
+    _dirty: bool = True                    # True = needs re-render; starts True for initial draw
     dead_since: dict[str, float] = field(default_factory=dict)  # window_name -> monotonic timestamp when first seen dead
     # Multi-profile mode fields
     profiles: list[Profile] = field(default_factory=list)  # all profiles (multi-mode)
@@ -1620,6 +1621,7 @@ def handle_key(
                 state.browser_entries = []
                 state.browser_index = 0
 
+    state._dirty = True
     return state
 
 
@@ -1923,6 +1925,7 @@ def _handle_key_multi(
                 state.browser_entries = []
                 state.browser_index = 0
 
+    state._dirty = True
     return state
 
 
@@ -2368,7 +2371,7 @@ def run_sidebar(profile: Profile, *, all_profiles: list[Profile] | None = None) 
     poller.cleanup_stale()  # D-03: clean stale event files on startup
     last_poll = 0.0
     POLL_INTERVAL = 2.0
-    KEY_TIMEOUT = 0.1  # 100ms select timeout
+    KEY_TIMEOUT = 0.25  # 250ms select timeout — reduces idle wakeups
 
     # Put terminal in cbreak mode so keypresses are captured immediately
     # without echoing to screen, while keeping output processing intact
@@ -2380,8 +2383,9 @@ def run_sidebar(profile: Profile, *, all_profiles: list[Profile] | None = None) 
         with Live(
             render_sidebar(profile, state),
             screen=True,
-            refresh_per_second=10,
+            refresh_per_second=4,
         ) as live:
+            state._last_marquee = time.monotonic()
             while True:
                 # Non-blocking key read with 100ms timeout (RESEARCH Pattern 3)
                 ready = select.select([fd], [], [], KEY_TIMEOUT)
@@ -2426,11 +2430,20 @@ def run_sidebar(profile: Profile, *, all_profiles: list[Profile] | None = None) 
                         _prune_dead_agents(state, tmux_session)
                     collect_ai_names(state)
                     last_poll = now
+                    state._dirty = True  # poll may have changed statuses/windows
 
-                # Advance marquee tick for scrolling long names
-                state.marquee_tick += 1
+                # Advance marquee tick only once per second instead of every loop
+                # iteration. This makes scrolling readable and reduces CPU.
+                now_ms = time.monotonic()
+                if now_ms - state._last_marquee >= 1.0:
+                    state.marquee_tick += 1
+                    state._last_marquee = now_ms
+                    state._dirty = True
 
-                live.update(render_sidebar(profile, state))
+                # Only re-render when something changed
+                if state._dirty:
+                    live.update(render_sidebar(profile, state))
+                    state._dirty = False
     finally:
         termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
         # Persist labels on quit so manual names survive restarts
