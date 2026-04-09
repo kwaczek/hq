@@ -3620,3 +3620,81 @@ def test_hint_mode_not_active_in_other_modes() -> None:
     state = SidebarState(mode=SidebarMode.PROJECT_MENU, project_index=0)
     result = handle_key("f", state, profile, tmux_session=None)
     assert result.hint_mode is False
+
+
+class TestDeadSessionResumePreservesManualLabels:
+    """Regression tests: Enter on dead session must not wipe manual labels (batch #9 missed paths)."""
+
+    def _make_dead_session_state(self, wname: str, label: str, is_manual: bool) -> SidebarState:
+        """Build a state with one dead session, optionally with a manual label."""
+        import time
+        from hq.sidebar import DEAD_SESSION_TIMEOUT
+
+        return SidebarState(
+            mode=SidebarMode.PROJECT_LIST,
+            project_index=0,
+            nav_level=1,
+            session_index=0,
+            active_windows={wname: "myproj"},
+            session_labels={wname: label},
+            manual_labels={wname} if is_manual else set(),
+            dead_since={wname: time.monotonic() - DEAD_SESSION_TIMEOUT - 1},
+        )
+
+    def test_enter_on_dead_session_preserves_manual_label_single_mode(self):
+        """Enter on a dead session must not wipe a manual label (single-mode handle_key)."""
+        profile = _make_profile(
+            name="TESTPROF",
+            projects=[{"name": "myproj", "path": "myproj"}],
+        )
+        state = self._make_dead_session_state("myproj:abc123", "my custom label", is_manual=True)
+
+        with (
+            patch("hq.sidebar._focus_right_pane"),
+            patch("hq.sidebar._find_session_for_window", return_value=None),
+            patch("hq.sidebar._launch_new_session"),
+        ):
+            result = handle_key("\r", state, profile, tmux_session=None)
+
+        # Manual label must survive the dead-session resume action
+        assert result.session_labels.get("myproj:abc123") == "my custom label", (
+            "Manual label was wiped by Enter on dead session (regression: batch #9 missed handle_key)"
+        )
+        assert "myproj:abc123" in result.manual_labels
+
+    def test_enter_on_dead_session_removes_non_manual_label_single_mode(self):
+        """Enter on a dead session removes auto-resolved (non-manual) labels (single-mode)."""
+        profile = _make_profile(
+            name="TESTPROF",
+            projects=[{"name": "myproj", "path": "myproj"}],
+        )
+        state = self._make_dead_session_state("myproj:abc123", "auto label", is_manual=False)
+
+        with (
+            patch("hq.sidebar._focus_right_pane"),
+            patch("hq.sidebar._find_session_for_window", return_value=None),
+            patch("hq.sidebar._launch_new_session"),
+        ):
+            result = handle_key("\r", state, profile, tmux_session=None)
+
+        # Non-manual label should be cleared (old window is gone, new window gets new name)
+        assert "myproj:abc123" not in result.session_labels
+        assert "myproj:abc123" not in result.manual_labels
+
+    def test_dead_session_state_cleared_regardless_of_manual_flag(self):
+        """dead_since and active_windows are always cleared when resuming a dead session."""
+        profile = _make_profile(
+            name="TESTPROF",
+            projects=[{"name": "myproj", "path": "myproj"}],
+        )
+        state = self._make_dead_session_state("myproj:abc123", "my label", is_manual=True)
+
+        with (
+            patch("hq.sidebar._focus_right_pane"),
+            patch("hq.sidebar._find_session_for_window", return_value=None),
+            patch("hq.sidebar._launch_new_session"),
+        ):
+            result = handle_key("\r", state, profile, tmux_session=None)
+
+        assert "myproj:abc123" not in result.dead_since
+        assert "myproj:abc123" not in result.active_windows

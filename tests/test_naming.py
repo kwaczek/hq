@@ -490,3 +490,70 @@ class TestSessionLabelPersistence:
             _, loaded_manual = load_session_labels()
         assert loaded_manual == {"win:a"}
         assert "win:gone" not in loaded_manual
+
+
+class TestCollectAiNamesManualLabelInteraction:
+    """Regression tests: collect_ai_names must handle manual labels correctly."""
+
+    def _make_done_future(self, result: str | None) -> Future:
+        """Return an already-completed Future with the given result.
+
+        Uses set_result(None) for the failure case because _run_claude_naming
+        returns None on failure (it does not raise), so collect_ai_names checks
+        `label is None` — not the exception path.
+        """
+        f: Future = Future()
+        f.set_result(result)
+        return f
+
+    def _make_state(self, labels: dict, manual: set) -> object:
+        """Build a minimal SidebarState-like object."""
+        from hq.sidebar import SidebarState
+        return SidebarState(session_labels=dict(labels), manual_labels=set(manual))
+
+    def test_ai_name_resolves_for_non_manual_window(self, tmp_path: Path) -> None:
+        """AI name is written when window has no manual label."""
+        labels_file = tmp_path / "session_labels.json"
+        state = self._make_state({"win:a": "naming..."}, set())
+        with patch.object(naming, "_pending_names", {"win:a": self._make_done_future("auth fix")}):
+            with patch.object(naming, "_LABELS_FILE", labels_file):
+                collect_ai_names(state)
+        assert state.session_labels["win:a"] == "auth fix"
+        assert "win:a" in state.manual_labels
+
+    def test_ai_name_resolves_when_window_shows_naming_placeholder(self, tmp_path: Path) -> None:
+        """AI name is written even for a manual-labeled window if it shows 'naming...'
+        (user explicitly pressed N to request a fresh AI name).
+        """
+        labels_file = tmp_path / "session_labels.json"
+        # Window has manual flag (from prior rename) but label is "naming..." (user pressed N)
+        state = self._make_state({"win:a": "naming..."}, {"win:a"})
+        with patch.object(naming, "_pending_names", {"win:a": self._make_done_future("new topic")}):
+            with patch.object(naming, "_LABELS_FILE", labels_file):
+                collect_ai_names(state)
+        assert state.session_labels["win:a"] == "new topic", (
+            "AI result should replace 'naming...' even for manual-labeled windows"
+        )
+        assert "win:a" in state.manual_labels
+
+    def test_ai_name_does_not_overwrite_existing_manual_label(self, tmp_path: Path) -> None:
+        """AI name is NOT written when window has a manual label that is NOT 'naming...'."""
+        labels_file = tmp_path / "session_labels.json"
+        state = self._make_state({"win:a": "my real label"}, {"win:a"})
+        with patch.object(naming, "_pending_names", {"win:a": self._make_done_future("ai topic")}):
+            with patch.object(naming, "_LABELS_FILE", labels_file):
+                collect_ai_names(state)
+        assert state.session_labels["win:a"] == "my real label", (
+            "AI name must not overwrite an existing non-placeholder manual label"
+        )
+
+    def test_ai_failure_clears_naming_placeholder(self, tmp_path: Path) -> None:
+        """When AI naming fails and label is 'naming...', the placeholder is removed."""
+        labels_file = tmp_path / "session_labels.json"
+        state = self._make_state({"win:a": "naming..."}, set())
+        with patch.object(naming, "_pending_names", {"win:a": self._make_done_future(None)}):
+            with patch.object(naming, "_LABELS_FILE", labels_file):
+                collect_ai_names(state)
+        assert "win:a" not in state.session_labels, (
+            "Failed AI naming should remove the 'naming...' placeholder"
+        )

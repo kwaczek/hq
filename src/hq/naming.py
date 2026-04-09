@@ -188,10 +188,19 @@ def collect_ai_names(state: SidebarState) -> None:
         future = _pending_names.pop(window_name)
         try:
             label = future.result()
-            if label is not None and window_name not in state.manual_labels:
+            # Allow update when:
+            # - window has no manual label (normal AI naming path), OR
+            # - label is currently "naming..." meaning the user explicitly pressed N
+            #   to request a fresh AI name (manual flag is preserved from before N was pressed)
+            currently_naming = state.session_labels.get(window_name) == "naming..."
+            if label is not None and (window_name not in state.manual_labels or currently_naming):
                 state.session_labels[window_name] = label
                 state.manual_labels.add(window_name)
                 save_session_labels(state.session_labels, state.manual_labels)
+            elif label is None and currently_naming:
+                # AI naming failed — restore the window to its tmux ID display
+                # by removing the placeholder, so the fallback display_wname is used
+                state.session_labels.pop(window_name, None)
         except Exception:
             pass  # silently skip on error
 

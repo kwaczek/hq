@@ -1242,8 +1242,8 @@ def handle_key(
                                 # Remove the dead session state
                                 del state.dead_since[wname]
                                 del state.active_windows[wname]
-                                state.session_labels.pop(wname, None)
-                                state.manual_labels.discard(wname)
+                                if wname not in state.manual_labels:
+                                    state.session_labels.pop(wname, None)
                                 # Try to resume the dead session by matching its ID
                                 session_info = _find_session_for_window(wname, str(abs_path))
                                 if session_info:
@@ -1680,8 +1680,8 @@ def _handle_key_multi(
                                 abs_path = Path(prof.root) / proj.path
                                 del state.dead_since[wkey]
                                 del state.active_windows[wkey]
-                                state.session_labels.pop(wkey, None)
-                                state.manual_labels.discard(wkey)
+                                if wkey not in state.manual_labels:
+                                    state.session_labels.pop(wkey, None)
                                 ts = _get_tmux_session_for_profile(prof)
                                 # Try to resume the dead session by matching its ID
                                 session_info = _find_session_for_window(real_wname, str(abs_path))
@@ -1767,7 +1767,8 @@ def _handle_key_multi(
                                 if all_files:
                                     jsonl_path = all_files[0]
                             if jsonl_path is not None:
-                                state.manual_labels.discard(wkey)
+                                # Do not clear manual_labels here — the AI naming callback
+                                # will handle that only if a name successfully resolves.
                                 state.session_labels[wkey] = "naming..."
                                 request_ai_name(wkey, jsonl_path)
 
