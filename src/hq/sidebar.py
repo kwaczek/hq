@@ -26,7 +26,7 @@ from hq.config import add_project, find_profile, load_config, save_config
 from hq.models import Profile, Project
 from hq.naming import collect_ai_names, is_pending, load_session_labels, request_ai_name, save_session_labels
 from hq.sessions import SessionInfo, get_session_topic, list_sessions, project_claude_dir
-from hq.status import AgentStatus, BADGE, StatusPoller, get_other_profile_summaries
+from hq.status import AgentStatus, BADGE, StatusPoller, ensure_status_hooks, get_other_profile_summaries
 
 # Rich has no named "orange" — map to RGB per UI-SPEC
 RICH_COLOR_MAP: dict[str, str] = {
@@ -2318,6 +2318,9 @@ def run_sidebar(profile: Profile, *, all_profiles: list[Profile] | None = None) 
     for wname in state.active_windows:
         if wname in saved_labels and wname not in state.session_labels:
             state.session_labels[wname] = saved_labels[wname]
+
+    # Ensure status hooks are registered in Claude Code settings
+    ensure_status_hooks()
 
     # Initialize status poller (D-01)
     poller = StatusPoller()

@@ -14,7 +14,9 @@ from hq.status import (
     AgentStatus,
     StatusPoller,
     _EVENT_TO_STATUS,
+    _STATUS_HOOK_EVENTS,
     _find_claude_child,
+    ensure_status_hooks,
     get_other_profile_summaries,
 )
 
@@ -348,3 +350,100 @@ def test_get_other_profile_summaries_excludes_own_profile_case_insensitive() -> 
         result = get_other_profile_summaries("PERSONAL")
 
     assert result == []
+
+
+# ---------------------------------------------------------------------------
+# ensure_status_hooks()
+# ---------------------------------------------------------------------------
+
+
+def test_ensure_status_hooks_adds_missing_hooks(tmp_path: Path) -> None:
+    """ensure_status_hooks() adds hook entries for all required event types."""
+    settings_file = tmp_path / "settings.json"
+    settings_file.write_text(json.dumps({"hooks": {}}))
+    hook_script = tmp_path / "status-hook.sh"
+    hook_script.write_text("#!/bin/bash\n")
+
+    with patch("hq.status.CLAUDE_SETTINGS", settings_file), \
+         patch("hq.status.HOOK_SCRIPT", hook_script):
+        ensure_status_hooks()
+
+    data = json.loads(settings_file.read_text())
+    for event_type in _STATUS_HOOK_EVENTS:
+        assert event_type in data["hooks"], f"Missing hook for {event_type}"
+        commands = [h["command"] for entry in data["hooks"][event_type] for h in entry.get("hooks", [])]
+        assert any(str(hook_script) in c for c in commands), f"Hook command not found for {event_type}"
+
+
+def test_ensure_status_hooks_preserves_existing_hooks(tmp_path: Path) -> None:
+    """ensure_status_hooks() does not duplicate or remove existing hooks."""
+    existing_hook = {
+        "matcher": "*",
+        "hooks": [{"type": "command", "command": "bash /some/other/hook.sh"}]
+    }
+    settings_file = tmp_path / "settings.json"
+    settings_file.write_text(json.dumps({"hooks": {"SessionStart": [existing_hook]}}))
+    hook_script = tmp_path / "status-hook.sh"
+    hook_script.write_text("#!/bin/bash\n")
+
+    with patch("hq.status.CLAUDE_SETTINGS", settings_file), \
+         patch("hq.status.HOOK_SCRIPT", hook_script):
+        ensure_status_hooks()
+
+    data = json.loads(settings_file.read_text())
+    # Original hook preserved + new status hook added
+    assert len(data["hooks"]["SessionStart"]) == 2
+    commands = [h["command"] for entry in data["hooks"]["SessionStart"] for h in entry.get("hooks", [])]
+    assert "bash /some/other/hook.sh" in commands
+
+
+def test_ensure_status_hooks_skips_if_already_registered(tmp_path: Path) -> None:
+    """ensure_status_hooks() is idempotent — does not duplicate entries."""
+    hook_script = tmp_path / "status-hook.sh"
+    hook_script.write_text("#!/bin/bash\n")
+    hook_command = f"bash {hook_script}"
+    settings_file = tmp_path / "settings.json"
+    settings_file.write_text(json.dumps({
+        "hooks": {
+            "SessionStart": [{"hooks": [{"type": "command", "command": hook_command}]}],
+        }
+    }))
+
+    with patch("hq.status.CLAUDE_SETTINGS", settings_file), \
+         patch("hq.status.HOOK_SCRIPT", hook_script):
+        ensure_status_hooks()
+
+    data = json.loads(settings_file.read_text())
+    # SessionStart should still have exactly 1 entry (not duplicated)
+    assert len(data["hooks"]["SessionStart"]) == 1
+
+
+def test_ensure_status_hooks_creates_hooks_key_if_missing(tmp_path: Path) -> None:
+    """ensure_status_hooks() creates 'hooks' key if settings has none."""
+    settings_file = tmp_path / "settings.json"
+    settings_file.write_text(json.dumps({"env": {}}))
+    hook_script = tmp_path / "status-hook.sh"
+    hook_script.write_text("#!/bin/bash\n")
+
+    with patch("hq.status.CLAUDE_SETTINGS", settings_file), \
+         patch("hq.status.HOOK_SCRIPT", hook_script):
+        ensure_status_hooks()
+
+    data = json.loads(settings_file.read_text())
+    assert "hooks" in data
+    assert len(data["hooks"]) == len(_STATUS_HOOK_EVENTS)
+
+
+def test_ensure_status_hooks_noop_if_hook_script_missing(tmp_path: Path) -> None:
+    """ensure_status_hooks() does nothing if status-hook.sh doesn't exist."""
+    settings_file = tmp_path / "settings.json"
+    settings_file.write_text(json.dumps({}))
+    missing_script = tmp_path / "nonexistent.sh"
+
+    with patch("hq.status.CLAUDE_SETTINGS", settings_file), \
+         patch("hq.status.HOOK_SCRIPT", missing_script):
+        ensure_status_hooks()
+
+    # Settings should be untouched
+    data = json.loads(settings_file.read_text())
+    assert "hooks" not in data

@@ -59,6 +59,62 @@ _EVENT_TO_STATUS: dict[str, AgentStatus] = {
 
 
 EVENTS_DIR: Path = Path.home() / ".claude-control" / "events"
+HOOK_SCRIPT: Path = Path.home() / ".claude-control" / "hooks" / "status-hook.sh"
+CLAUDE_SETTINGS: Path = Path.home() / ".claude" / "settings.json"
+
+# Hook types that the status hook must be registered for
+_STATUS_HOOK_EVENTS = ("SessionStart", "UserPromptSubmit", "Stop", "SessionEnd", "PostToolUse")
+
+
+def ensure_status_hooks() -> None:
+    """Ensure the HQ status hook is registered in Claude Code's global settings.
+
+    Checks ~/.claude/settings.json for status-hook.sh entries under each required
+    hook event type. Adds missing entries without disturbing existing hooks.
+    """
+    if not HOOK_SCRIPT.exists():
+        return
+
+    hook_command = f"bash {HOOK_SCRIPT}"
+
+    try:
+        if CLAUDE_SETTINGS.exists():
+            data = json.loads(CLAUDE_SETTINGS.read_text())
+        else:
+            data = {}
+    except (json.JSONDecodeError, OSError):
+        return
+
+    hooks = data.setdefault("hooks", {})
+    changed = False
+
+    for event_type in _STATUS_HOOK_EVENTS:
+        entries = hooks.setdefault(event_type, [])
+
+        # Check if our hook is already registered
+        already_registered = False
+        for entry in entries:
+            for h in entry.get("hooks", []):
+                if h.get("command", "") == hook_command:
+                    already_registered = True
+                    break
+            if already_registered:
+                break
+
+        if not already_registered:
+            entries.append({
+                "hooks": [{
+                    "type": "command",
+                    "command": hook_command,
+                }]
+            })
+            changed = True
+
+    if changed:
+        try:
+            CLAUDE_SETTINGS.write_text(json.dumps(data, indent=2) + "\n")
+        except OSError:
+            pass
 
 
 # ---------------------------------------------------------------------------
