@@ -10,6 +10,7 @@ import pytest
 
 from hq.status import (
     BADGE,
+    CODEX_BADGE,
     EVENTS_DIR,
     KNOWN_AGENT_BINARIES,
     AgentStatus,
@@ -71,6 +72,12 @@ def test_badge_errored_markup() -> None:
 
 def test_badge_offline_markup() -> None:
     assert BADGE[AgentStatus.OFFLINE] == "[dim]◌[/dim]"
+
+
+def test_codex_badge_is_distinct() -> None:
+    """CODEX_BADGE is a magenta diamond, distinct from all Claude status badges."""
+    assert CODEX_BADGE == "[magenta]◆[/magenta]"
+    assert CODEX_BADGE not in BADGE.values()
 
 
 # ---------------------------------------------------------------------------

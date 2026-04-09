@@ -3699,3 +3699,69 @@ class TestDeadSessionResumePreservesManualLabels:
 
         assert "myproj:abc123" not in result.dead_since
         assert "myproj:abc123" not in result.active_windows
+
+
+# ---------------------------------------------------------------------------
+# Codex badge rendering
+# ---------------------------------------------------------------------------
+
+
+class TestCodexBadgeRendering:
+    """Tests for static Codex icon in session rendering and profile summary."""
+
+    def test_codex_session_shows_diamond_badge(self) -> None:
+        """Codex session renders with magenta diamond instead of status-derived badge."""
+        profile = _make_profile(
+            projects=[{"name": "my-app", "path": "my-app"}]
+        )
+        state = SidebarState(
+            mode=SidebarMode.PROJECT_LIST,
+            project_index=0,
+            nav_level=1,
+            session_index=0,
+            active_windows={"my-app:abc123": "my-app"},
+            agent_statuses={"my-app:abc123": AgentStatus.OFFLINE},
+            window_agent_types={"my-app:abc123": "codex"},
+        )
+        output = _render_to_str(profile, state)
+        assert "◆" in output, f"Expected diamond in output:\n{output}"
+        # Should NOT show the offline badge
+        assert "◌" not in output, f"Unexpected offline badge in output:\n{output}"
+
+    def test_claude_session_shows_status_badge(self) -> None:
+        """Claude session still renders the normal status-derived badge."""
+        profile = _make_profile(
+            projects=[{"name": "my-app", "path": "my-app"}]
+        )
+        state = SidebarState(
+            mode=SidebarMode.PROJECT_LIST,
+            project_index=0,
+            nav_level=1,
+            session_index=0,
+            active_windows={"my-app:abc123": "my-app"},
+            agent_statuses={"my-app:abc123": AgentStatus.WORKING},
+            window_agent_types={"my-app:abc123": "claude"},
+        )
+        output = _render_to_str(profile, state)
+        assert "●" in output, f"Expected green dot in output:\n{output}"
+        assert "◆" not in output, f"Unexpected diamond in output:\n{output}"
+
+    def test_profile_summary_includes_codex_count(self) -> None:
+        """Profile status summary includes Codex sessions in the count."""
+        result = _build_status_summary(
+            {"win1": AgentStatus.WORKING, "win2": AgentStatus.OFFLINE},
+            {"win2": "codex"},
+        )
+        assert "◆" in result, f"Expected diamond in summary:\n{result}"
+        assert "●" in result, f"Expected working dot in summary:\n{result}"
+        # Total should be 2 (1 working + 1 codex)
+        assert "(2:" in result, f"Expected total of 2 in summary:\n{result}"
+
+    def test_profile_summary_no_codex_without_agent_types(self) -> None:
+        """Without window_agent_types, summary works as before (no diamond)."""
+        result = _build_status_summary(
+            {"win1": AgentStatus.WORKING, "win2": AgentStatus.IDLE},
+        )
+        assert "◆" not in result, f"Unexpected diamond in summary:\n{result}"
+        assert "●" in result
+        assert "○" in result

@@ -36,6 +36,9 @@ BADGE: dict[AgentStatus, str] = {
     AgentStatus.OFFLINE: "[dim]◌[/dim]",
 }
 
+# Static badge for agents without status hooks (e.g. Codex)
+CODEX_BADGE: str = "[magenta]◆[/magenta]"
+
 
 # ---------------------------------------------------------------------------
 # Event name -> AgentStatus mapping (per D-04, RESEARCH Pattern 1)

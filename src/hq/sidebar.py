@@ -26,7 +26,7 @@ from hq.config import add_project, find_profile, load_config, save_config
 from hq.models import Profile, Project
 from hq.naming import collect_ai_names, is_pending, load_session_labels, request_ai_name, save_session_labels
 from hq.sessions import SessionInfo, list_sessions, project_claude_dir
-from hq.status import AgentStatus, BADGE, StatusPoller, ensure_status_hooks, get_other_profile_summaries
+from hq.status import AgentStatus, BADGE, CODEX_BADGE, StatusPoller, ensure_status_hooks, get_other_profile_summaries
 
 # Rich has no named "orange" — map to RGB per UI-SPEC
 RICH_COLOR_MAP: dict[str, str] = {
@@ -92,6 +92,7 @@ class SidebarState:
     delete_error: str | None = None         # transient error for blocked deletions
     hint_mode: bool = False                # True when fast-jump hint labels are visible
     hint_labels: dict[str, tuple[int, int]] = field(default_factory=dict)  # letter -> (proj_idx, sess_idx); sess_idx=-1 means project level
+    window_agent_types: dict[str, str] = field(default_factory=dict)  # window_name -> agent name (e.g. "codex", "claude")
 
 
 # ---------------------------------------------------------------------------
@@ -206,23 +207,29 @@ def _get_project_sessions(
 
 
 
-def _build_status_summary(agent_statuses: dict[str, AgentStatus]) -> str:
+def _build_status_summary(
+    agent_statuses: dict[str, AgentStatus],
+    window_agent_types: dict[str, str] | None = None,
+) -> str:
     """Build compact status count string: '  (3: 2● 1○)' per D-07.
 
     Only rendered when at least one session is WORKING or IDLE.
     OFFLINE sessions are excluded from the total count.
+    Codex sessions (no status hooks) get a separate ◆ count.
     """
     if not agent_statuses:
         return ""
-    working = sum(1 for s in agent_statuses.values() if s == AgentStatus.WORKING)
-    waiting = sum(1 for s in agent_statuses.values() if s == AgentStatus.WAITING)
-    idle = sum(1 for s in agent_statuses.values() if s == AgentStatus.IDLE)
-    errored = sum(1 for s in agent_statuses.values() if s == AgentStatus.ERRORED)
-    # Only show when at least one session is WORKING, WAITING, or IDLE (per UI-SPEC)
-    active = working + waiting + idle
+    _types = window_agent_types or {}
+    codex_count = sum(1 for k in agent_statuses if _types.get(k) == "codex")
+    working = sum(1 for k, s in agent_statuses.items() if s == AgentStatus.WORKING and _types.get(k) != "codex")
+    waiting = sum(1 for k, s in agent_statuses.items() if s == AgentStatus.WAITING and _types.get(k) != "codex")
+    idle = sum(1 for k, s in agent_statuses.items() if s == AgentStatus.IDLE and _types.get(k) != "codex")
+    errored = sum(1 for k, s in agent_statuses.items() if s == AgentStatus.ERRORED and _types.get(k) != "codex")
+    # Only show when at least one session is active (WORKING, WAITING, IDLE, or Codex)
+    active = working + waiting + idle + codex_count
     if active == 0:
         return ""
-    total = working + waiting + idle + errored  # exclude OFFLINE from total count
+    total = working + waiting + idle + errored + codex_count  # exclude OFFLINE from total count
     parts = []
     if working:
         parts.append(f"{working}[green]●[/green]")
@@ -232,6 +239,8 @@ def _build_status_summary(agent_statuses: dict[str, AgentStatus]) -> str:
         parts.append(f"{idle}[yellow]○[/yellow]")
     if errored:
         parts.append(f"{errored}[red]✘[/red]")
+    if codex_count:
+        parts.append(f"{codex_count}[magenta]◆[/magenta]")
     return f"  ({total}: {' '.join(parts)})"
 
 
@@ -258,7 +267,7 @@ def render_sidebar(profile: Profile, state: SidebarState | int) -> RenderableTyp
     rc = rich_color(profile.color)
 
     # Profile header: bold {color} dot + name + compact status count (D-07)
-    status_summary = _build_status_summary(_state.agent_statuses)
+    status_summary = _build_status_summary(_state.agent_statuses, _state.window_agent_types)
     tree = Tree(f"[bold {rc}]● {profile.name}[/bold {rc}]{status_summary}")
 
     if _state.mode == SidebarMode.CONFIRM_DELETE:
@@ -424,7 +433,7 @@ def _profile_status_summary(state: SidebarState, profile_name: str) -> str:
     profile_statuses = {
         k: v for k, v in state.agent_statuses.items() if k.startswith(prefix)
     }
-    return _build_status_summary(profile_statuses)
+    return _build_status_summary(profile_statuses, state.window_agent_types)
 
 
 def _render_multi_profile_list(
@@ -463,7 +472,7 @@ def _render_multi_profile_list(
             display_wname = wkey[len(prefix):] if wkey.startswith(prefix) else wkey
             pname = state.active_windows.get(wkey, "")
             agent_status = state.agent_statuses.get(wkey, AgentStatus.OFFLINE)
-            badge = BADGE[agent_status]
+            badge = CODEX_BADGE if state.window_agent_types.get(wkey) == "codex" else BADGE[agent_status]
             display_label = state.session_labels.get(wkey)
             if display_label is not None:
                 node_text = f"{pname}: {display_label}"
@@ -628,7 +637,7 @@ def _render_rename_input(
         sessions = _get_project_sessions(profile, state.active_windows, proj_idx)
         for sess_i, wname in enumerate(sessions):
             agent_status = state.agent_statuses.get(wname, AgentStatus.OFFLINE)
-            badge = BADGE[agent_status]
+            badge = CODEX_BADGE if state.window_agent_types.get(wname) == "codex" else BADGE[agent_status]
             display_label = state.session_labels.get(wname)
 
             is_rename_target = (
@@ -712,7 +721,7 @@ def _render_project_list(
         sessions = _get_project_sessions(profile, state.active_windows, proj_idx)
         for sess_i, wname in enumerate(sessions):
             agent_status = state.agent_statuses.get(wname, AgentStatus.OFFLINE)
-            badge = BADGE[agent_status]
+            badge = CODEX_BADGE if state.window_agent_types.get(wname) == "codex" else BADGE[agent_status]
             display_label = state.session_labels.get(wname)
             if display_label is not None:
                 node_text = f"{proj.name}: {display_label}"
@@ -1004,6 +1013,7 @@ def _execute_delete(
         state.session_labels.pop(window_name, None)
         state.manual_labels.discard(window_name)
         state.agent_statuses.pop(window_name, None)
+        state.window_agent_types.pop(window_name, None)
         state.dead_since.pop(window_name, None)
         # Clamp session_index
         sessions = _get_project_sessions(profile, state.active_windows, state.project_index)
@@ -1241,6 +1251,7 @@ def handle_key(
                                 # Remove the dead session state
                                 del state.dead_since[wname]
                                 del state.active_windows[wname]
+                                state.window_agent_types.pop(wname, None)
                                 if wname not in state.manual_labels:
                                     state.session_labels.pop(wname, None)
                                 # Try to resume the dead session by matching its ID
@@ -1677,6 +1688,7 @@ def _handle_key_multi(
                                 abs_path = Path(prof.root) / proj.path
                                 del state.dead_since[wkey]
                                 del state.active_windows[wkey]
+                                state.window_agent_types.pop(wkey, None)
                                 if wkey not in state.manual_labels:
                                     state.session_labels.pop(wkey, None)
                                 ts = _get_tmux_session_for_profile(prof)
@@ -2016,6 +2028,7 @@ def _launch_new_session(
         )
         win.active_pane.send_keys(expanded, enter=True)
         state.active_windows[window_name] = proj.name  # type: ignore[attr-defined]
+        state.window_agent_types[window_name] = agent_cmd.strip().split()[0]  # e.g. "codex", "claude"
         state.active_tmux_window = window_name
         win.select()  # auto-focus the new session in the right panel
     except Exception:
@@ -2053,6 +2066,7 @@ def _launch_resume_session(
         )
         win.active_pane.send_keys(resume_cmd, enter=True)
         state.active_windows[window_name] = proj.name  # type: ignore[attr-defined]
+        state.window_agent_types[window_name] = agent_cmd.strip().split()[0]
         state.active_tmux_window = window_name
         win.select()  # auto-focus the resumed session in the right panel
     except Exception:
@@ -2102,6 +2116,7 @@ def _prune_dead_windows(
     for wname in expired:
         del state.active_windows[wname]
         del state.dead_since[wname]
+        state.window_agent_types.pop(wname, None)
         # Preserve manual labels — they represent permanent user intent and must
         # survive window disappearance so they reload correctly on next restart.
         if wname not in state.manual_labels:
@@ -2147,6 +2162,7 @@ def _prune_dead_agents(
         # Clean up all state dicts
         state.active_windows.pop(window_name, None)
         state.agent_statuses.pop(window_name, None)
+        state.window_agent_types.pop(window_name, None)
         # Preserve manual labels — they represent permanent user intent and must
         # survive agent death so they reload correctly on next restart.
         if window_name not in state.manual_labels:
@@ -2190,11 +2206,37 @@ def _prune_dead_agents_multi(
             pass
         state.active_windows.pop(wkey, None)
         state.agent_statuses.pop(wkey, None)
+        state.window_agent_types.pop(wkey, None)
         # Preserve manual labels — they represent permanent user intent and must
         # survive agent death so they reload correctly on next restart.
         if wkey not in state.manual_labels:
             state.session_labels.pop(wkey, None)
         state.dead_since.pop(wkey, None)
+
+
+def _detect_agent_type_from_pane(win: object) -> str | None:
+    """Detect which agent is running in a tmux window pane by inspecting child processes."""
+    try:
+        pane = win.active_pane  # type: ignore[attr-defined]
+        if pane is None:
+            return None
+        pid_str = pane.pane_pid
+        if not pid_str:
+            return None
+        shell_pid = int(pid_str)
+        proc = __import__("psutil").Process(shell_pid)
+        for child in proc.children(recursive=True):
+            try:
+                cmd = " ".join(child.cmdline()).lower()
+                if "codex" in cmd:
+                    return "codex"
+                if "claude" in cmd:
+                    return "claude"
+            except Exception:
+                pass
+    except Exception:
+        pass
+    return None
 
 
 def _rebuild_active_windows(
@@ -2222,12 +2264,18 @@ def _rebuild_active_windows(
                 pname = wname[len("__hq_new__"):]
                 if pname in project_names:
                     state.active_windows[wname] = pname
+                    agent_type = _detect_agent_type_from_pane(win)
+                    if agent_type:
+                        state.window_agent_types[wname] = agent_type
                 continue
             # Match {project_name}:{anything}
             if ":" in wname:
                 pname = wname.split(":", 1)[0]
                 if pname in project_names:
                     state.active_windows[wname] = pname
+                    agent_type = _detect_agent_type_from_pane(win)
+                    if agent_type:
+                        state.window_agent_types[wname] = agent_type
     except Exception:
         pass
 
@@ -2405,15 +2453,22 @@ def _rebuild_active_windows_multi(
             wname: str = win.window_name or ""
             if wname == "__hq_welcome__" or not wname:
                 continue
+            full_key = f"{prefix}{wname}"
             if wname.startswith("__hq_new__"):
                 pname = wname[len("__hq_new__"):]
                 if pname in project_names:
-                    state.active_windows[f"{prefix}{wname}"] = pname
+                    state.active_windows[full_key] = pname
+                    agent_type = _detect_agent_type_from_pane(win)
+                    if agent_type:
+                        state.window_agent_types[full_key] = agent_type
                 continue
             if ":" in wname:
                 pname = wname.split(":", 1)[0]
                 if pname in project_names:
-                    state.active_windows[f"{prefix}{wname}"] = pname
+                    state.active_windows[full_key] = pname
+                    agent_type = _detect_agent_type_from_pane(win)
+                    if agent_type:
+                        state.window_agent_types[full_key] = agent_type
     except Exception:
         pass
 
@@ -2490,6 +2545,7 @@ def _prune_dead_windows_multi(
     for wkey in expired:
         del state.active_windows[wkey]
         del state.dead_since[wkey]
+        state.window_agent_types.pop(wkey, None)
         # Preserve manual labels — they represent permanent user intent and must
         # survive window disappearance so they reload correctly on next restart.
         if wkey not in state.manual_labels:
