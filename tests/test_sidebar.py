@@ -15,6 +15,7 @@ from hq.sidebar import (
     MARQUEE_MAX_LEN,
     MARQUEE_PAUSE_TICKS,
     RICH_COLOR_MAP,
+    SIDEBAR_BOUND_KEYS,
     SidebarMode,
     SidebarState,
     _apply_rename,
@@ -3603,8 +3604,7 @@ def test_hint_mode_many_items_assigns_letters() -> None:
 
 def test_hint_mode_caps_at_available_labels() -> None:
     """Hint labels should not exceed the number of available (non-reserved) letters."""
-    reserved = set("jklhrnfd")
-    max_labels = 26 - len(reserved)
+    max_labels = sum(1 for i in range(26) if chr(ord("a") + i) not in SIDEBAR_BOUND_KEYS)
     projects = [{"name": f"proj{i}", "path": f"proj{i}"} for i in range(30)]
     profile = _make_profile(projects=projects)
     state = SidebarState(mode=SidebarMode.PROJECT_LIST, project_index=0)

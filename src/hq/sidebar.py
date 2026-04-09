@@ -36,6 +36,11 @@ RICH_COLOR_MAP: dict[str, str] = {
 # Grace period before auto-removing OFFLINE/ERRORED sessions from the sidebar
 DEAD_SESSION_TIMEOUT = 30.0
 
+# Every single-character key bound in the sidebar (PROJECT_LIST mode + global quit).
+# Fast-jump hint generation skips these so hints never shadow a real shortcut.
+# Update this set whenever a new shortcut is added.
+SIDEBAR_BOUND_KEYS: set[str] = set("jklhrnfdqJK")
+
 
 def rich_color(color: str) -> str:
     """Map profile color name to Rich markup color."""
@@ -1352,9 +1357,7 @@ def handle_key(
                 state.hint_labels = {}
             else:
                 # Toggle on — assign a-z labels to each project and its sessions
-                # Skip letters already bound to navigation shortcuts
-                reserved = set("jklhrnfdJK")
-                available = [chr(ord("a") + i) for i in range(26) if chr(ord("a") + i) not in reserved]
+                available = [chr(ord("a") + i) for i in range(26) if chr(ord("a") + i) not in SIDEBAR_BOUND_KEYS]
                 state.hint_mode = True
                 labels: dict[str, tuple[int, int]] = {}
                 letter_idx = 0
