@@ -285,7 +285,7 @@ def test_navigation_empty_profile_bounds() -> None:
 
 
 def test_render_sidebar_project_menu_mode() -> None:
-    """PROJECT_MENU mode should show 'New session' and 'Resume session' inline."""
+    """PROJECT_MENU mode should show agent-named 'New <agent>' items and 'Resume session' inline."""
     profile = _make_profile(
         projects=[
             {"name": "my-app", "path": "my-app"},
@@ -294,7 +294,7 @@ def test_render_sidebar_project_menu_mode() -> None:
     )
     state = SidebarState(mode=SidebarMode.PROJECT_MENU, project_index=0, menu_index=0)
     output = _render_to_str(profile, state)
-    assert "New session" in output, f"Expected 'New session' in output:\n{output}"
+    assert "New claude" in output, f"Expected 'New claude' in output:\n{output}"
     assert "Resume session" in output, f"Expected 'Resume session' in output:\n{output}"
 
 
@@ -409,7 +409,7 @@ def test_state_machine_project_list_to_menu_with_sessions_offset() -> None:
     assert result.project_index == 1
     output = _render_to_str(profile, result)
     assert "> sql" in output, f"Expected sql to be selected in menu:\n{output}"
-    assert "New session" in output
+    assert "New claude" in output
 
     # Navigate to gooddata (project_index=2 directly)
     state = SidebarState(mode=SidebarMode.PROJECT_LIST, project_index=2, active_windows=active_windows)
@@ -438,7 +438,7 @@ def test_state_machine_menu_to_resume_list() -> None:
     state = SidebarState(
         mode=SidebarMode.PROJECT_MENU,
         project_index=0,
-        menu_index=1,  # "Resume session"
+        menu_index=2,  # "Resume session" (index 2: after "New claude" and "New codex")
     )
     result = handle_key("\r", state, profile, tmux_session=None)
     assert result.mode == SidebarMode.RESUME_LIST, (
@@ -480,26 +480,34 @@ def test_state_machine_esc_from_resume() -> None:
 
 
 def test_state_machine_menu_j_k_navigation() -> None:
-    """j/k in PROJECT_MENU moves menu_index, clamped at 0 and 1."""
+    """j/k in PROJECT_MENU moves menu_index, clamped at 0 and num_agents (Resume position)."""
     profile = _make_profile(
         projects=[{"name": "my-app", "path": "my-app"}]
     )
     state = SidebarState(mode=SidebarMode.PROJECT_MENU, project_index=0, menu_index=0)
 
-    # j moves down to 1
+    # j moves down to 1 (New codex)
     result = handle_key("j", state, profile)
     assert result.menu_index == 1
 
-    # j again stays at 1 (clamp)
+    # j again moves to 2 (Resume session)
     result = handle_key("j", state, profile)
+    assert result.menu_index == 2
+
+    # j again stays at 2 (clamp at Resume session position)
+    result = handle_key("j", result, profile)
+    assert result.menu_index == 2
+
+    # k moves up to 1
+    result = handle_key("k", result, profile)
     assert result.menu_index == 1
 
     # k moves up to 0
-    result = handle_key("k", state, profile)
+    result = handle_key("k", result, profile)
     assert result.menu_index == 0
 
     # k again stays at 0 (clamp)
-    result = handle_key("k", state, profile)
+    result = handle_key("k", result, profile)
     assert result.menu_index == 0
 
 
@@ -543,7 +551,7 @@ def test_render_sidebar_project_menu_selected_item_bold() -> None:
     )
     state = SidebarState(mode=SidebarMode.PROJECT_MENU, project_index=0, menu_index=0)
     output = _render_to_str(profile, state)
-    assert "> New session" in output, f"Expected '> New session' in output:\n{output}"
+    assert "> New claude" in output, f"Expected '> New claude' in output:\n{output}"
     assert "Resume session" in output
 
 

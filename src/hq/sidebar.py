@@ -505,7 +505,11 @@ def _render_multi_profile_list_with_menu(
     flat: list[tuple[str, int | str | tuple]],
 ) -> None:
     """Render multi-profile tree with PROJECT_MENU inline on the active profile's selected project."""
-    menu_items = ["New session", "Resume session"]
+    try:
+        _cfg = load_config()
+        menu_items = [f"New {a.name}" for a in _cfg.agents] + ["Resume session"]
+    except Exception:
+        menu_items = ["New claude", "Resume session"]
     active_pi = state.active_profile_index
 
     profile_nodes: dict[int, object] = {}
@@ -765,7 +769,11 @@ def _render_project_menu(
     state: SidebarState,
 ) -> None:
     """Render PROJECT_MENU mode: project list with inline menu under selected project."""
-    menu_items = ["New session", "Resume session"]
+    try:
+        _cfg = load_config()
+        menu_items = [f"New {a.name}" for a in _cfg.agents] + ["Resume session"]
+    except Exception:
+        menu_items = ["New claude", "Resume session"]
     for i, proj in enumerate(profile.projects):
         display_name = marquee_text(proj.name, state.marquee_tick)
         is_selected = state.project_index == i
@@ -1442,8 +1450,14 @@ def handle_key(
             state.rename_buffer += key
 
     elif state.mode == SidebarMode.PROJECT_MENU:
+        try:
+            _menu_cfg = load_config()
+            _num_agents = len(_menu_cfg.agents)
+        except Exception:
+            _menu_cfg = None
+            _num_agents = 1
         if key in ("j", readchar.key.DOWN):
-            state.menu_index = min(state.menu_index + 1, 1)
+            state.menu_index = min(state.menu_index + 1, _num_agents)
 
         elif key in ("k", readchar.key.UP):
             state.menu_index = max(state.menu_index - 1, 0)
@@ -1459,9 +1473,10 @@ def handle_key(
                 proj = profile.projects[state.project_index]
                 abs_path = Path(profile.root) / proj.path
 
-                if state.menu_index == 0:
-                    # New session
-                    _launch_new_session(state, proj, abs_path, tmux_session, profile)
+                if state.menu_index < _num_agents:
+                    # New session with selected agent
+                    agent_cmd = _menu_cfg.agents[state.menu_index].command if _menu_cfg and _menu_cfg.agents else "claude"
+                    _launch_new_session(state, proj, abs_path, tmux_session, profile, agent_command=agent_cmd)
                     _focus_right_pane()
                     # Auto-focus: navigate to new session
                     state.nav_level = 1
@@ -1469,7 +1484,7 @@ def handle_key(
                     state.session_index = len(new_sessions) - 1 if new_sessions else 0
                     state.mode = SidebarMode.PROJECT_LIST
 
-                elif state.menu_index == 1:
+                elif state.menu_index == _num_agents:
                     # Resume session — load sessions only on explicit selection (T-03-06)
                     if proj.name not in state.sessions:
                         state.sessions[proj.name] = list_sessions(str(abs_path))
@@ -1774,8 +1789,14 @@ def _handle_key_multi(
 
     elif state.mode == SidebarMode.PROJECT_MENU:
         active_prof = _get_active_profile()
+        try:
+            _mmenu_cfg = load_config()
+            _mnum_agents = len(_mmenu_cfg.agents)
+        except Exception:
+            _mmenu_cfg = None
+            _mnum_agents = 1
         if key in ("j", readchar.key.DOWN):
-            state.menu_index = min(state.menu_index + 1, 1)
+            state.menu_index = min(state.menu_index + 1, _mnum_agents)
         elif key in ("k", readchar.key.UP):
             state.menu_index = max(state.menu_index - 1, 0)
         elif key == readchar.key.ESC:
@@ -1785,13 +1806,15 @@ def _handle_key_multi(
                 proj = active_prof.projects[state.project_index]
                 abs_path = Path(active_prof.root) / proj.path
                 ts = _get_tmux_session_for_profile(active_prof)
-                if state.menu_index == 0:
-                    _launch_new_session(state, proj, abs_path, ts, active_prof)
+                if state.menu_index < _mnum_agents:
+                    # New session with selected agent
+                    agent_cmd = _mmenu_cfg.agents[state.menu_index].command if _mmenu_cfg and _mmenu_cfg.agents else "claude"
+                    _launch_new_session(state, proj, abs_path, ts, active_prof, agent_command=agent_cmd)
                     # Prefix the new window key for multi-mode
                     # _launch_new_session already added the bare key; we need to re-key it
                     _rekey_new_window(state, active_prof)
                     state.mode = SidebarMode.PROJECT_LIST
-                elif state.menu_index == 1:
+                elif state.menu_index == _mnum_agents:
                     if proj.name not in state.sessions:
                         state.sessions[proj.name] = list_sessions(str(abs_path))
                     state.mode = SidebarMode.RESUME_LIST
@@ -1944,10 +1967,21 @@ def _find_session_for_window(window_name: str, project_path: str) -> SessionInfo
     return sessions[0]
 
 
-def _get_agent_command(profile: Profile) -> str:
-    """Get the first agent's command from config, falling back to 'claude'."""
+def _get_agent_command(profile: Profile, agent_name: str | None = None) -> str:
+    """Get an agent's command from config by name, falling back to the first agent or 'claude'.
+
+    When agent_name is provided, find the matching agent by name in config.agents.
+    When None, fall back to agents[0] for backward compatibility.
+    If no match found, treat agent_name as a raw command.
+    """
     try:
         config = load_config()
+        if agent_name is not None:
+            for agent in config.agents:
+                if agent.name == agent_name:
+                    return agent.command
+            # No matching agent found — treat agent_name as raw command
+            return agent_name
         if config.agents:
             return config.agents[0].command
     except Exception:
@@ -1961,11 +1995,15 @@ def _launch_new_session(
     abs_path: Path,
     tmux_session: object | None,
     profile: Profile,
+    agent_command: str | None = None,
 ) -> None:
-    """Launch a new agent session in a tmux window."""
+    """Launch a new agent session in a tmux window.
+
+    When agent_command is provided, use it directly instead of looking up from config.
+    """
     if tmux_session is None:
         return
-    agent_cmd = _get_agent_command(profile)
+    agent_cmd = agent_command if agent_command is not None else _get_agent_command(profile)
     expanded = build_agent_command(agent_cmd, str(abs_path))
     # Use a short unique suffix so multiple new sessions don't collide
     import hashlib  # noqa: PLC0415
@@ -1994,13 +2032,20 @@ def _launch_resume_session(
     tmux_session: object | None,
     profile: Profile,
 ) -> None:
-    """Launch a resume session in a tmux window."""
+    """Launch a resume session in a tmux window.
+
+    For Claude: uses --resume {session_id}.
+    For Codex: uses codex resume --last (Codex has no JSONL session IDs).
+    """
     if tmux_session is None:
         return
     agent_cmd = _get_agent_command(profile)
-    # Build resume command: append --resume {session_id} to the base command
-    resume_template = f"{agent_cmd} --resume {{session_id}}"
-    resume_cmd = build_agent_command(resume_template, str(abs_path), session_id=info.session_id)
+    if "codex" in agent_cmd:
+        resume_cmd = "codex resume --last"
+    else:
+        # Build resume command: append --resume {session_id} to the base command
+        resume_template = f"{agent_cmd} --resume {{session_id}}"
+        resume_cmd = build_agent_command(resume_template, str(abs_path), session_id=info.session_id)
     window_name = f"{proj.name}:{info.session_id[:8]}"  # type: ignore[attr-defined]
     try:
         win = tmux_session.new_window(  # type: ignore[attr-defined]
