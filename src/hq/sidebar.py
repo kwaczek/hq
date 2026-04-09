@@ -1225,16 +1225,10 @@ def handle_key(
             elif state.nav_level == 1:
                 sessions = _get_project_sessions(profile, state.active_windows, state.project_index)
                 if state.session_index == len(sessions):
-                    # Enter on add_session -> launch new session
+                    # Enter on add_session -> open PROJECT_MENU for agent selection
                     if state.project_index < num_projects:
-                        proj = profile.projects[state.project_index]
-                        abs_path = Path(profile.root) / proj.path
-                        _launch_new_session(state, proj, abs_path, tmux_session, profile)
-                        _focus_right_pane()
-                        # Auto-focus: navigate to the newly created session
-                        new_sessions = _get_project_sessions(profile, state.active_windows, state.project_index)
-                        if new_sessions:
-                            state.session_index = len(new_sessions) - 1
+                        state.mode = SidebarMode.PROJECT_MENU
+                        state.menu_index = 0
                 elif state.session_index < len(sessions):
                     wname = sessions[state.session_index]
                     if wname in state.dead_since:

@@ -2598,8 +2598,8 @@ class TestAddSessionButton:
             f"Expected '[+] Add session' even with no sessions:\n{output}"
         )
 
-    def test_enter_on_add_session_launches_new_session(self):
-        """Enter on '[+] Add session' triggers new session launch."""
+    def test_enter_on_add_session_opens_project_menu(self):
+        """Enter on '[+] Add session' opens PROJECT_MENU for agent selection."""
         profile = _make_profile(
             projects=[{"name": "myproj", "path": "myproj"}]
         )
@@ -2609,10 +2609,11 @@ class TestAddSessionButton:
             session_index=0,  # no sessions, so index 0 = add_session
             active_windows={},
         )
-        # Without tmux, it should not crash
         result = handle_key("\r", state, profile, tmux_session=None)
-        # Should stay in PROJECT_LIST mode (no tmux = _launch_new_session returns early)
-        assert result.mode == SidebarMode.PROJECT_LIST
+        assert result.mode == SidebarMode.PROJECT_MENU, (
+            f"Expected PROJECT_MENU after Enter on add_session, got {result.mode}"
+        )
+        assert result.menu_index == 0
 
     def test_add_project_button_still_at_project_level(self):
         """'[+] Add project' is still visible at project level."""
