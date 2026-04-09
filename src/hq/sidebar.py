@@ -942,7 +942,7 @@ def _kill_session_process(
     """Kill the agent process in a tmux window, then kill the window."""
     import signal  # noqa: PLC0415
 
-    from hq.status import _find_claude_child  # noqa: PLC0415
+    from hq.status import _find_agent_child  # noqa: PLC0415
 
     if tmux_session is None:
         return
@@ -957,10 +957,10 @@ def _kill_session_process(
                 if pid_str:
                     try:
                         shell_pid = int(pid_str)
-                        claude_pid = _find_claude_child(shell_pid)
-                        if claude_pid is not None:
+                        agent_pid = _find_agent_child(shell_pid)
+                        if agent_pid is not None:
                             try:
-                                os.kill(claude_pid, signal.SIGTERM)
+                                os.kill(agent_pid, signal.SIGTERM)
                             except OSError:
                                 pass
                     except (ValueError, TypeError):

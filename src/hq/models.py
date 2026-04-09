@@ -56,4 +56,7 @@ class HQConfig(BaseModel):
 
     schema_version: int = 1
     profiles: list[Profile] = []
-    agents: list[Agent] = [Agent(name="claude", command="claude")]
+    agents: list[Agent] = [
+        Agent(name="claude", command="claude"),
+        Agent(name="codex", command="codex"),
+    ]

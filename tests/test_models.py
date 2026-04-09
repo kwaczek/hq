@@ -308,13 +308,15 @@ class TestAgentModel:
         with pytest.raises(ValidationError):
             Agent(name="claude")  # type: ignore[call-arg]
 
-    def test_hq_config_default_agents_contains_claude(self):
+    def test_hq_config_default_agents_contains_claude_and_codex(self):
         from hq.models import HQConfig
 
         config = HQConfig()
-        assert len(config.agents) == 1
+        assert len(config.agents) == 2
         assert config.agents[0].name == "claude"
         assert config.agents[0].command == "claude"
+        assert config.agents[1].name == "codex"
+        assert config.agents[1].command == "codex"
 
     def test_hq_config_explicit_agents_preserved(self):
         from hq.models import HQConfig, Agent
@@ -333,6 +335,7 @@ class TestAgentModel:
 
         assert "agents:" in _DEFAULT_YAML
         assert "command: claude" in _DEFAULT_YAML
+        assert "command: codex" in _DEFAULT_YAML
 
     def test_save_config_round_trips_agents(self, tmp_path):
         from hq.models import HQConfig, Agent

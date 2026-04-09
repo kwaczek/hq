@@ -20,6 +20,8 @@ profiles: []
 agents:
   - name: claude
     command: claude
+  - name: codex
+    command: codex
 """
 
 

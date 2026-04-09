@@ -118,28 +118,35 @@ def ensure_status_hooks() -> None:
 
 
 # ---------------------------------------------------------------------------
-# _find_claude_child: walk psutil child tree to find Claude's PID (D-02)
+# _find_agent_child: walk psutil child tree to find any known agent PID (D-02)
 # ---------------------------------------------------------------------------
 
+KNOWN_AGENT_BINARIES: tuple[str, ...] = ("claude", "codex")
 
-def _find_claude_child(shell_pid: int) -> int | None:
-    """Walk psutil child process tree from shell PID to find a process with 'claude' in cmdline.
 
-    Returns the Claude process PID, or None if not found.
+def _find_agent_child(shell_pid: int) -> int | None:
+    """Walk psutil child process tree from shell PID to find any known agent process.
+
+    Detects processes with any of KNOWN_AGENT_BINARIES (e.g. 'claude', 'codex') in cmdline.
+    Returns the agent process PID, or None if not found.
     Wraps all psutil calls in try/except for NoSuchProcess/AccessDenied.
     """
     try:
         proc = psutil.Process(shell_pid)
         for child in proc.children(recursive=True):
             try:
-                cmd = " ".join(child.cmdline())
-                if "claude" in cmd.lower():
+                cmd = " ".join(child.cmdline()).lower()
+                if any(binary in cmd for binary in KNOWN_AGENT_BINARIES):
                     return child.pid
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 pass
     except (psutil.NoSuchProcess, psutil.AccessDenied):
         pass
     return None
+
+
+# Keep backward-compatible alias
+_find_claude_child = _find_agent_child
 
 
 # ---------------------------------------------------------------------------
@@ -241,10 +248,10 @@ class StatusPoller:
                 except (ValueError, TypeError):
                     # RESEARCH Pitfall 2: pane_pid must be validated before int()
                     continue
-                claude_pid = _find_claude_child(shell_pid)
-                if claude_pid is not None:
-                    self._pid_cache[window_name] = claude_pid
-                    return claude_pid
+                agent_pid = _find_agent_child(shell_pid)
+                if agent_pid is not None:
+                    self._pid_cache[window_name] = agent_pid
+                    return agent_pid
         except Exception:
             pass
 
@@ -337,11 +344,11 @@ def get_other_profile_summaries(own_profile_name: str) -> list[dict]:
                     shell_pid = int(pid_str)
                 except (ValueError, TypeError):
                     continue
-                claude_pid = _find_claude_child(shell_pid)
-                if claude_pid is not None:
+                agent_pid = _find_agent_child(shell_pid)
+                if agent_pid is not None:
                     # Use a temporary poller with default events dir for status reading
                     _poller = StatusPoller()
-                    status = _poller._read_status(claude_pid)
+                    status = _poller._read_status(agent_pid)
                     counts[status] += 1
 
             summaries.append({"name": profile_name, "counts": counts})

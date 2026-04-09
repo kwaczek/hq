@@ -11,11 +11,12 @@ import pytest
 from hq.status import (
     BADGE,
     EVENTS_DIR,
+    KNOWN_AGENT_BINARIES,
     AgentStatus,
     StatusPoller,
     _EVENT_TO_STATUS,
     _STATUS_HOOK_EVENTS,
-    _find_claude_child,
+    _find_agent_child,
     ensure_status_hooks,
     get_other_profile_summaries,
 )
@@ -118,6 +119,12 @@ def test_event_to_status_has_exactly_five_keys() -> None:
 def test_events_dir_constant() -> None:
     """EVENTS_DIR points to ~/.claude-control/events/."""
     assert EVENTS_DIR == Path.home() / ".claude-control" / "events"
+
+
+def test_known_agent_binaries_contains_claude_and_codex() -> None:
+    """KNOWN_AGENT_BINARIES includes both 'claude' and 'codex'."""
+    assert "claude" in KNOWN_AGENT_BINARIES
+    assert "codex" in KNOWN_AGENT_BINARIES
 
 
 # ---------------------------------------------------------------------------
