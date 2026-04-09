@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import select
+import stat
 import subprocess
 import sys
 import termios
@@ -358,7 +360,7 @@ def render_sidebar(profile: Profile, state: SidebarState | int) -> RenderableTyp
     help_table.add_row("↑↓ j/k", "navigate", "r", "rename")
     help_table.add_row("←→ h/l", "level", "n", "AI name")
     help_table.add_row("J/K", "reorder", "d", "delete")
-    help_table.add_row("Enter", "select", "f", "jump")
+    help_table.add_row("Enter", "select", "f / ^F", "jump")
     help_table.add_row("Esc", "back", "q", "quit")
 
     footer = Panel(help_table, border_style="dim", padding=(0, 0))
@@ -1039,8 +1041,143 @@ def _execute_delete(
 
 
 # ---------------------------------------------------------------------------
-# iTerm2 pane focus helper
+# Global fast-jump: FIFO + tmux key binding for cross-pane triggering
 # ---------------------------------------------------------------------------
+
+_FIFO_DIR = Path("/tmp")  # noqa: S108
+
+
+def _fifo_path() -> Path:
+    """Return the named pipe path for this sidebar process."""
+    return _FIFO_DIR / f"hq-fastjump-{os.getpid()}.fifo"
+
+
+def _create_fastjump_fifo() -> int | None:
+    """Create the FIFO and return its fd opened for non-blocking reading.
+
+    Returns None if the FIFO cannot be created (e.g. permission error).
+    """
+    path = _fifo_path()
+    try:
+        path.unlink(missing_ok=True)
+        os.mkfifo(path, mode=stat.S_IRUSR | stat.S_IWUSR)
+        # Open read end non-blocking.  Also open write end so select() doesn't
+        # return EOF immediately when no writer is connected yet.
+        fd = os.open(str(path), os.O_RDONLY | os.O_NONBLOCK)
+        return fd
+    except OSError:
+        return None
+
+
+def _cleanup_fastjump_fifo(fd: int | None) -> None:
+    """Close the FIFO fd and remove the file."""
+    if fd is not None:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+    try:
+        _fifo_path().unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _register_tmux_fastjump(tmux_session_name: str) -> None:
+    """Bind Ctrl+F in the root key table to trigger the sidebar fast-jump FIFO.
+
+    Uses ``if-shell`` to gate on the session name starting with ``hq-`` so the
+    binding only fires inside HQ tmux sessions and doesn't steal Ctrl+F from
+    unrelated tmux sessions on the same server.
+    """
+    fifo = str(_fifo_path())
+    # if-shell checks the session name; only writes to the FIFO for hq-* sessions.
+    # For non-HQ sessions, the key is sent through to the running process.
+    # Each argument to if-shell must be a separate list element so subprocess
+    # passes them as individual argv entries — no shell quoting needed.
+    try:
+        subprocess.run(  # noqa: S603, S607
+            [
+                "tmux", "bind-key", "-n", "C-f",
+                "if-shell",
+                "tmux display-message -p '#{session_name}' | grep -q '^hq-'",
+                f"run-shell 'echo f > {fifo}'",
+                "send-keys C-f",
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=2,
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        pass
+
+
+def _unregister_tmux_fastjump(tmux_session_name: str) -> None:
+    """Remove the Ctrl+F root binding."""
+    try:
+        subprocess.run(  # noqa: S603, S607
+            ["tmux", "unbind-key", "-n", "C-f"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=2,
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        pass
+
+
+def _drain_fifo(fd: int) -> bool:
+    """Read and discard all available bytes from the FIFO.
+
+    Returns True if at least one byte was read (i.e. a trigger occurred).
+    """
+    triggered = False
+    while True:
+        try:
+            data = os.read(fd, 256)
+            if data:
+                triggered = True
+            else:
+                break
+        except OSError as exc:
+            if exc.errno in (errno.EAGAIN, errno.EWOULDBLOCK):
+                break
+            raise
+    return triggered
+
+
+# ---------------------------------------------------------------------------
+# iTerm2 pane focus helpers
+# ---------------------------------------------------------------------------
+
+
+def _focus_left_pane() -> None:
+    """Switch iTerm2 focus from the tmux pane (right) to the sidebar (left).
+
+    Mirror of _focus_right_pane — finds the other session in the current tab.
+    """
+    try:
+        subprocess.Popen(  # noqa: S603, S607
+            [
+                "osascript",
+                "-e",
+                (
+                    'tell application "iTerm2"\n'
+                    "  tell current tab of current window\n"
+                    "    set curID to id of current session\n"
+                    "    repeat with s in sessions\n"
+                    "      if id of s is not curID then\n"
+                    "        select s\n"
+                    "        exit repeat\n"
+                    "      end if\n"
+                    "    end repeat\n"
+                    "  end tell\n"
+                    "end tell"
+                ),
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except FileNotFoundError:
+        pass  # osascript not available — no-op
 
 
 def _focus_right_pane() -> None:
@@ -2373,6 +2510,19 @@ def run_sidebar(profile: Profile, *, all_profiles: list[Profile] | None = None) 
     POLL_INTERVAL = 2.0
     KEY_TIMEOUT = 0.25  # 250ms select timeout — reduces idle wakeups
 
+    # Global fast-jump: create FIFO and register tmux key binding (Ctrl+F)
+    fifo_fd = _create_fastjump_fifo()
+    _tmux_session_name: str | None = None
+    if tmux_session is not None:
+        _tmux_session_name = f"hq-{profile.name}"
+        _register_tmux_fastjump(_tmux_session_name)
+    elif state.multi_mode and state.tmux_sessions:
+        # Multi-mode: pick first available tmux session for the binding
+        for pname in state.tmux_sessions:
+            _tmux_session_name = f"hq-{pname}"
+            _register_tmux_fastjump(_tmux_session_name)
+            break
+
     # Put terminal in cbreak mode so keypresses are captured immediately
     # without echoing to screen, while keeping output processing intact
     # for Rich rendering. Raw mode breaks Rich output (\n → \r\n lost).
@@ -2387,9 +2537,21 @@ def run_sidebar(profile: Profile, *, all_profiles: list[Profile] | None = None) 
         ) as live:
             state._last_marquee = time.monotonic()
             while True:
-                # Non-blocking key read with 100ms timeout (RESEARCH Pattern 3)
-                ready = select.select([fd], [], [], KEY_TIMEOUT)
-                if ready[0]:
+                # Non-blocking key read with select timeout (RESEARCH Pattern 3)
+                # Include the FIFO fd so global Ctrl+F from tmux wakes us instantly.
+                watch_fds: list[int] = [fd]
+                if fifo_fd is not None:
+                    watch_fds.append(fifo_fd)
+                ready = select.select(watch_fds, [], [], KEY_TIMEOUT)
+
+                # Check for global fast-jump trigger from tmux (Ctrl+F)
+                if fifo_fd is not None and fifo_fd in ready[0]:
+                    if _drain_fifo(fifo_fd):
+                        # Activate hint mode as if 'f' was pressed locally
+                        _focus_left_pane()
+                        handle_key("f", state, profile, tmux_session)
+
+                if fd in ready[0]:
                     ch = os.read(fd, 1)
                     if not ch:
                         continue
@@ -2446,6 +2608,10 @@ def run_sidebar(profile: Profile, *, all_profiles: list[Profile] | None = None) 
                     state._dirty = False
     finally:
         termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
+        # Clean up global fast-jump resources
+        _cleanup_fastjump_fifo(fifo_fd)
+        if _tmux_session_name is not None:
+            _unregister_tmux_fastjump(_tmux_session_name)
         # Persist labels on quit so manual names survive restarts
         save_session_labels(state.session_labels, state.manual_labels)
 

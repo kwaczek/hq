@@ -3804,3 +3804,69 @@ def test_dirty_flag_set_by_handle_key_multi() -> None:
     )
     result = handle_key("j", state, prof_a)
     assert result._dirty is True, f"Expected _dirty=True after multi-mode handle_key, got {result._dirty}"
+
+
+# ---------------------------------------------------------------------------
+# Global fast-jump FIFO (Issue #24)
+# ---------------------------------------------------------------------------
+
+
+class TestGlobalFastJump:
+    """Tests for the cross-pane fast-jump trigger via named pipe."""
+
+    def test_fifo_path_contains_pid(self) -> None:
+        """FIFO path should include the current PID for uniqueness."""
+        import os as _os
+
+        from hq.sidebar import _fifo_path
+
+        path = _fifo_path()
+        assert str(_os.getpid()) in str(path)
+        assert "hq-fastjump" in str(path)
+
+    def test_create_and_cleanup_fifo(self) -> None:
+        """FIFO can be created and cleaned up without errors."""
+        from hq.sidebar import _cleanup_fastjump_fifo, _create_fastjump_fifo, _fifo_path
+
+        fd = _create_fastjump_fifo()
+        assert fd is not None
+        path = _fifo_path()
+        assert path.exists()
+        _cleanup_fastjump_fifo(fd)
+        assert not path.exists()
+
+    def test_drain_fifo_reads_trigger(self) -> None:
+        """drain_fifo returns True when data is written to the pipe."""
+        from hq.sidebar import _cleanup_fastjump_fifo, _create_fastjump_fifo, _drain_fifo, _fifo_path
+
+        fd = _create_fastjump_fifo()
+        assert fd is not None
+        try:
+            import os as _os
+
+            # Write to the FIFO from the write side
+            fifo_path = _fifo_path()
+            wfd = _os.open(str(fifo_path), _os.O_WRONLY | _os.O_NONBLOCK)
+            _os.write(wfd, b"f")
+            _os.close(wfd)
+            assert _drain_fifo(fd) is True
+        finally:
+            _cleanup_fastjump_fifo(fd)
+
+    def test_drain_fifo_returns_false_when_empty(self) -> None:
+        """drain_fifo returns False when no data has been written."""
+        from hq.sidebar import _cleanup_fastjump_fifo, _create_fastjump_fifo, _drain_fifo
+
+        fd = _create_fastjump_fifo()
+        assert fd is not None
+        try:
+            assert _drain_fifo(fd) is False
+        finally:
+            _cleanup_fastjump_fifo(fd)
+
+    def test_help_footer_shows_ctrl_f(self) -> None:
+        """Help footer should mention ^F for global fast-jump."""
+        profile = _make_profile(projects=[{"name": "my-app", "path": "my-app"}])
+        state = SidebarState()
+        output = _render_to_str(profile, state)
+        assert "^F" in output or "Ctrl+F" in output
