@@ -22,7 +22,6 @@ from hq.sidebar import (
     _build_status_summary,
     _prune_dead_windows,
     _render_rename_input,
-    _resolve_session_labels,
     handle_key,
     marquee_text,
     render_sidebar,
@@ -1428,21 +1427,6 @@ class TestRenameApply:
         assert "myproj:abc123" not in state.session_labels
 
 
-class TestManualLabelsSkip:
-    """Tests that _resolve_session_labels skips manually labeled windows."""
-
-    def test_resolve_skips_manual_labels(self):
-        profile = _make_profile(projects=[{"name": "myproj", "path": "myproj"}])
-        state = SidebarState(
-            active_windows={"myproj:abc123": "myproj"},
-            session_labels={"myproj:abc123": "My Manual Label"},
-            manual_labels={"myproj:abc123"},
-        )
-        # Call resolve — should NOT overwrite the manual label
-        _resolve_session_labels(state, profile, poller=None)
-        assert state.session_labels["myproj:abc123"] == "My Manual Label"
-
-
 class TestRenameRender:
     """Tests for RENAME_INPUT mode rendering."""
 
@@ -1711,40 +1695,6 @@ class TestNKeyAiNaming:
         state = SidebarState()
         output = _render_to_str(profile, state)
         assert "name" in output, f"Expected 'name' in footer:\n{output}"
-
-    def test_resolve_session_labels_skips_pending_windows(self) -> None:
-        """_resolve_session_labels skips windows where is_pending returns True."""
-        from unittest.mock import patch
-
-        profile = _make_profile(projects=[{"name": "myproject", "path": "myproject"}])
-        state = SidebarState(
-            active_windows={"myproject:abc123": "myproject"},
-            session_labels={"myproject:abc123": "naming..."},
-        )
-
-        with patch("hq.sidebar.is_pending", return_value=True) as mock_pending:
-            _resolve_session_labels(state, profile, poller=None)
-
-        # Label should NOT have been overwritten (is_pending returned True)
-        assert state.session_labels.get("myproject:abc123") == "naming..."
-
-    def test_resolve_session_labels_updates_when_not_pending(self) -> None:
-        """_resolve_session_labels updates labels when is_pending returns False."""
-        from unittest.mock import patch
-
-        profile = _make_profile(projects=[{"name": "myproject", "path": "myproject"}])
-        state = SidebarState(
-            active_windows={"myproject:abc123": "myproject"},
-            session_labels={},
-        )
-
-        # is_pending=False but get_session_topic returns a value
-        with patch("hq.sidebar.is_pending", return_value=False), \
-             patch("hq.sidebar.get_session_topic", return_value="fix auth bug"):
-            _resolve_session_labels(state, profile, poller=None)
-
-        assert state.session_labels.get("myproject:abc123") == "fix auth bug"
-
 
 # ---------------------------------------------------------------------------
 # Multi-profile sidebar

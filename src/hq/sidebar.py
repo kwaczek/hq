@@ -25,7 +25,7 @@ from hq.agents import build_agent_command
 from hq.config import add_project, find_profile, load_config, save_config
 from hq.models import Profile, Project
 from hq.naming import collect_ai_names, is_pending, load_session_labels, request_ai_name, save_session_labels
-from hq.sessions import SessionInfo, get_session_topic, list_sessions, project_claude_dir
+from hq.sessions import SessionInfo, list_sessions, project_claude_dir
 from hq.status import AgentStatus, BADGE, StatusPoller, ensure_status_hooks, get_other_profile_summaries
 
 # Rich has no named "orange" — map to RGB per UI-SPEC
@@ -2154,66 +2154,6 @@ def _prune_dead_agents_multi(
         state.dead_since.pop(wkey, None)
 
 
-def _resolve_session_labels(
-    state: SidebarState,
-    profile: Profile,
-    poller: StatusPoller | None = None,
-) -> None:
-    """Resolve display labels for active windows from JSONL content.
-
-    For each window in active_windows, extracts the last real user message
-    from the corresponding Claude Code JSONL file and stores it in
-    state.session_labels. Re-resolves every poll cycle so labels stay
-    current as the conversation progresses.
-
-    Uses the poller's PID cache to find the exact JSONL file per window
-    (via psutil open_files). Falls back to session_id_prefix matching
-    or most-recent-file when PID lookup fails.
-
-    Called every 2 seconds from the poll cycle (run_sidebar).
-    """
-    import psutil  # noqa: PLC0415
-
-    for window_name, project_name in state.active_windows.items():
-        # Skip windows that have a manually set label — don't overwrite user intent
-        if window_name in state.manual_labels:
-            continue
-        # Don't overwrite "naming..." placeholder while AI request is in flight
-        if is_pending(window_name):
-            continue
-        # Find the matching project to get its absolute path
-        proj = next((p for p in profile.projects if p.name == project_name), None)
-        if proj is None:
-            continue
-        abs_path = Path(profile.root) / proj.path
-
-        # Try to find the JSONL via Claude PID's open files
-        jsonl_session_id: str | None = None
-        if poller is not None:
-            claude_pid = poller._pid_cache.get(window_name)
-            if claude_pid is not None:
-                try:
-                    proc = psutil.Process(claude_pid)
-                    for f in proc.open_files():
-                        if f.path.endswith(".jsonl"):
-                            jsonl_session_id = Path(f.path).stem
-                            break
-                except (psutil.NoSuchProcess, psutil.AccessDenied):
-                    pass
-
-        # Use the JSONL session ID if found, otherwise fall back to window suffix
-        if jsonl_session_id:
-            prefix = jsonl_session_id
-        else:
-            parts = window_name.split(":", 1)
-            prefix = parts[1] if len(parts) == 2 else None
-
-        label = get_session_topic(str(abs_path), session_id_prefix=prefix)
-        if label is not None:
-            state.session_labels[window_name] = label
-
-
-
 def _rebuild_active_windows(
     state: SidebarState,
     profile: Profile,
@@ -2393,7 +2333,6 @@ def run_sidebar(profile: Profile, *, all_profiles: list[Profile] | None = None) 
                         _prune_dead_windows(state, tmux_session)
                         state.agent_statuses = poller.poll(state.active_windows, tmux_session)
                         _prune_dead_agents(state, tmux_session)
-                        _resolve_session_labels(state, profile, poller)
                     collect_ai_names(state)
                     last_poll = now
 
@@ -2461,9 +2400,6 @@ def _poll_multi_mode(
             raw_statuses = poller.poll(profile_windows, ts)
             for bare_key, status in raw_statuses.items():
                 merged_statuses[f"{prefix}{bare_key}"] = status
-        # Resolve labels for this profile's windows
-        _resolve_session_labels_multi(state, prof, poller)
-
     state.agent_statuses = merged_statuses
     # Prune dead agents across all profiles after statuses are merged
     for prof in all_profiles:
@@ -2517,47 +2453,3 @@ def _prune_dead_windows_multi(
             state.session_labels.pop(wkey, None)
 
 
-def _resolve_session_labels_multi(
-    state: SidebarState,
-    profile: Profile,
-    poller: StatusPoller | None = None,
-) -> None:
-    """Resolve session labels for a single profile's windows in multi-mode."""
-    import psutil  # noqa: PLC0415
-
-    prefix = f"{profile.name}/"
-    for window_name, project_name in state.active_windows.items():
-        if not window_name.startswith(prefix):
-            continue
-        if window_name in state.manual_labels:
-            continue
-        if is_pending(window_name):
-            continue
-        proj = next((p for p in profile.projects if p.name == project_name), None)
-        if proj is None:
-            continue
-        abs_path = Path(profile.root) / proj.path
-
-        bare_wname = window_name[len(prefix):]
-        jsonl_session_id: str | None = None
-        if poller is not None:
-            claude_pid = poller._pid_cache.get(bare_wname)
-            if claude_pid is not None:
-                try:
-                    proc = psutil.Process(claude_pid)
-                    for f in proc.open_files():
-                        if f.path.endswith(".jsonl"):
-                            jsonl_session_id = Path(f.path).stem
-                            break
-                except (psutil.NoSuchProcess, psutil.AccessDenied):
-                    pass
-
-        if jsonl_session_id:
-            sid_prefix = jsonl_session_id
-        else:
-            parts = bare_wname.split(":", 1)
-            sid_prefix = parts[1] if len(parts) == 2 else None
-
-        label = get_session_topic(str(abs_path), session_id_prefix=sid_prefix)
-        if label is not None:
-            state.session_labels[window_name] = label

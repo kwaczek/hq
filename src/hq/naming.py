@@ -26,8 +26,7 @@ def load_session_labels() -> tuple[dict[str, str], set[str]]:
     """Load persisted session labels and manual flags from disk.
 
     Returns (labels_dict, manual_set). The manual_set contains window names
-    whose labels were explicitly set by the user (R rename) or AI naming (N),
-    and should not be overwritten by last-message polling.
+    whose labels were explicitly set by the user (R rename) or AI naming (N).
 
     Handles migration from the old flat-dict format (all labels treated as manual).
     """
