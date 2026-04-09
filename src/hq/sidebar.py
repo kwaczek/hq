@@ -1344,19 +1344,22 @@ def handle_key(
                 state.hint_labels = {}
             else:
                 # Toggle on — assign a-z labels to each project and its sessions
+                # Skip letters already bound to navigation shortcuts
+                reserved = set("jklhrnfdJK")
+                available = [chr(ord("a") + i) for i in range(26) if chr(ord("a") + i) not in reserved]
                 state.hint_mode = True
                 labels: dict[str, tuple[int, int]] = {}
                 letter_idx = 0
                 for pi in range(num_projects):
-                    if letter_idx >= 26:
+                    if letter_idx >= len(available):
                         break
-                    labels[chr(ord("a") + letter_idx)] = (pi, -1)
+                    labels[available[letter_idx]] = (pi, -1)
                     letter_idx += 1
                     sessions = _get_project_sessions(profile, state.active_windows, pi)
                     for si in range(len(sessions)):
-                        if letter_idx >= 26:
+                        if letter_idx >= len(available):
                             break
-                        labels[chr(ord("a") + letter_idx)] = (pi, si)
+                        labels[available[letter_idx]] = (pi, si)
                         letter_idx += 1
                 state.hint_labels = labels
 

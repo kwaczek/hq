@@ -3515,25 +3515,29 @@ def test_help_footer_includes_jump() -> None:
 
 
 def test_hint_mode_many_items_assigns_letters() -> None:
-    """With many projects and sessions, letters a-z are assigned sequentially."""
+    """With many projects, hint labels skip reserved navigation keys."""
+    reserved = set("jklhrnfd")
     projects = [{"name": f"proj{i}", "path": f"proj{i}"} for i in range(10)]
     profile = _make_profile(projects=projects)
     state = SidebarState(mode=SidebarMode.PROJECT_LIST, project_index=0)
     state = handle_key("f", state, profile, tmux_session=None)
     assert len(state.hint_labels) == 10
-    for i in range(10):
-        letter = chr(ord("a") + i)
-        assert letter in state.hint_labels, f"Expected hint '{letter}' for proj{i}"
-        assert state.hint_labels[letter] == (i, -1)
+    for letter in state.hint_labels:
+        assert letter not in reserved, f"Hint '{letter}' conflicts with navigation shortcut"
+    # Each label maps to a unique project
+    proj_indices = sorted(pi for pi, si in state.hint_labels.values())
+    assert proj_indices == list(range(10))
 
 
-def test_hint_mode_caps_at_26_labels() -> None:
-    """Hint labels should not exceed 26 (a-z)."""
+def test_hint_mode_caps_at_available_labels() -> None:
+    """Hint labels should not exceed the number of available (non-reserved) letters."""
+    reserved = set("jklhrnfd")
+    max_labels = 26 - len(reserved)
     projects = [{"name": f"proj{i}", "path": f"proj{i}"} for i in range(30)]
     profile = _make_profile(projects=projects)
     state = SidebarState(mode=SidebarMode.PROJECT_LIST, project_index=0)
     state = handle_key("f", state, profile, tmux_session=None)
-    assert len(state.hint_labels) == 26, f"Expected 26 hint labels, got {len(state.hint_labels)}"
+    assert len(state.hint_labels) == max_labels, f"Expected {max_labels} hint labels, got {len(state.hint_labels)}"
 
 
 def test_hint_mode_not_active_in_other_modes() -> None:
