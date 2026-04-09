@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-04-07)
 Phase: 04
 Plan: Not started
 Status: Executing Phase 04
-Last activity: 2026-04-08 - Completed quick task 260408-fjw: Auto-remove dead sessions from sidebar after 30s delay
+Last activity: 2026-04-09 - Completed quick task 260409-ij4: Support Codex agent sessions alongside Claude Code
 
 Progress: [░░░░░░░░░░] 0%
 
@@ -90,6 +90,7 @@ None yet.
 | 260408-em1 | AI session naming via background claude -p | 2026-04-08 | 24ecb2d | [260408-em1-ai-session-naming-via-background-claude-](./quick/260408-em1-ai-session-naming-via-background-claude-/) |
 | 260408-erx | Multi-profile sidebar: show all profiles in one sidebar tree | 2026-04-08 | ff507ed | [260408-erx-multi-profile-sidebar-show-all-profiles-](./quick/260408-erx-multi-profile-sidebar-show-all-profiles-/) |
 | 260408-fjw | Auto-remove dead sessions from sidebar after 30s delay | 2026-04-08 | a74bd3d | [260408-fjw-auto-remove-dead-sessions-from-sidebar-a](./quick/260408-fjw-auto-remove-dead-sessions-from-sidebar-a/) |
+| 260409-ij4 | Support Codex agent sessions alongside Claude Code | 2026-04-09 | 0ca04bf | [260409-ij4-support-codex-agent-sessions-alongside-c](./quick/260409-ij4-support-codex-agent-sessions-alongside-c/) |
 
 ## Session Continuity
 
