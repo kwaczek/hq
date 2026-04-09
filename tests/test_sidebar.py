@@ -1471,9 +1471,10 @@ class TestRenameRender:
 
 
 class TestPruneManualLabels:
-    """Test that _prune_dead_windows cleans up manual_labels after grace period."""
+    """Test that _prune_dead_windows removes expired windows but preserves manual labels."""
 
-    def test_prune_removes_manual_labels_after_timeout(self):
+    def test_prune_removes_window_but_preserves_manual_label_after_timeout(self):
+        """Manual labels survive window pruning — they represent permanent user intent."""
         import time
         from hq.sidebar import DEAD_SESSION_TIMEOUT
 
@@ -1489,6 +1490,30 @@ class TestPruneManualLabels:
             @property
             def windows(self):
                 return []  # no live windows
+
+        _prune_dead_windows(state, FakeTmux())
+        # Window is removed from active tracking
+        assert "dead:abc" not in state.active_windows
+        # Manual label is PRESERVED — it will reload correctly on next restart
+        assert state.session_labels["dead:abc"] == "My Label"
+        assert "dead:abc" in state.manual_labels
+
+    def test_prune_removes_non_manual_label_after_timeout(self):
+        """Auto-resolved (non-manual) labels ARE removed when the window is pruned."""
+        import time
+        from hq.sidebar import DEAD_SESSION_TIMEOUT
+
+        state = SidebarState(
+            active_windows={"dead:abc": "proj"},
+            session_labels={"dead:abc": "some auto label"},
+            manual_labels=set(),  # NOT a manual label
+            dead_since={"dead:abc": time.monotonic() - DEAD_SESSION_TIMEOUT - 1},
+        )
+
+        class FakeTmux:
+            @property
+            def windows(self):
+                return []
 
         _prune_dead_windows(state, FakeTmux())
         assert "dead:abc" not in state.active_windows
@@ -1971,7 +1996,7 @@ class TestPruneDeadAgents:
     """Tests for _prune_dead_agents: auto-removal of OFFLINE/ERRORED sessions."""
 
     def test_offline_past_timeout_removed(self) -> None:
-        """OFFLINE window tracked for >30s is removed from all state dicts."""
+        """OFFLINE window tracked for >30s is removed from active tracking but manual label preserved."""
         from hq.sidebar import DEAD_SESSION_TIMEOUT, _prune_dead_agents
 
         state = SidebarState(
@@ -1987,14 +2012,37 @@ class TestPruneDeadAgents:
 
         _prune_dead_agents(state, tmux)
 
+        # Active tracking is cleared
+        assert "app:abc" not in state.active_windows
+        assert "app:abc" not in state.agent_statuses
+        assert "app:abc" not in state.dead_since
+        # Manual label is PRESERVED — permanent user intent survives agent death
+        assert state.session_labels["app:abc"] == "some label"
+        assert "app:abc" in state.manual_labels
+
+    def test_offline_past_timeout_removes_non_manual_label(self) -> None:
+        """OFFLINE window tracked for >30s has its auto-resolved label removed."""
+        from hq.sidebar import DEAD_SESSION_TIMEOUT, _prune_dead_agents
+
+        state = SidebarState(
+            active_windows={"app:abc": "app"},
+            agent_statuses={"app:abc": AgentStatus.OFFLINE},
+            session_labels={"app:abc": "some label"},
+            manual_labels=set(),  # NOT a manual label
+        )
+        import time
+        state.dead_since = {"app:abc": time.monotonic() - DEAD_SESSION_TIMEOUT - 1}
+        tmux = _MockTmuxSessionForPrune(["app:abc"])
+
+        _prune_dead_agents(state, tmux)
+
         assert "app:abc" not in state.active_windows
         assert "app:abc" not in state.agent_statuses
         assert "app:abc" not in state.session_labels
-        assert "app:abc" not in state.manual_labels
         assert "app:abc" not in state.dead_since
 
     def test_errored_past_timeout_removed(self) -> None:
-        """ERRORED window tracked for >30s is removed similarly."""
+        """ERRORED window tracked for >30s is removed from active tracking but manual label preserved."""
         from hq.sidebar import DEAD_SESSION_TIMEOUT, _prune_dead_agents
 
         state = SidebarState(
@@ -2011,8 +2059,9 @@ class TestPruneDeadAgents:
 
         assert "app:def" not in state.active_windows
         assert "app:def" not in state.agent_statuses
-        assert "app:def" not in state.session_labels
-        assert "app:def" not in state.manual_labels
+        # Manual label preserved
+        assert state.session_labels["app:def"] == "err label"
+        assert "app:def" in state.manual_labels
 
     def test_offline_under_timeout_remains(self) -> None:
         """OFFLINE window tracked for <30s remains in all dicts."""
@@ -2138,7 +2187,7 @@ class TestPruneDeadAgentsMulti:
     """Tests for _prune_dead_agents_multi: multi-mode with prefixed keys."""
 
     def test_multi_mode_prefixed_keys(self) -> None:
-        """_prune_dead_agents_multi handles prefixed keys correctly."""
+        """_prune_dead_agents_multi removes active tracking but preserves manual labels."""
         from hq.sidebar import DEAD_SESSION_TIMEOUT, _prune_dead_agents_multi
 
         state = SidebarState(
@@ -2161,13 +2210,36 @@ class TestPruneDeadAgentsMulti:
 
         _prune_dead_agents_multi(state, "PROF1", tmux)
 
-        # PROF1 window should be removed
+        # PROF1 window is removed from active tracking
+        assert "PROF1/app:abc" not in state.active_windows
+        assert "PROF1/app:abc" not in state.agent_statuses
+        # Manual label is PRESERVED — permanent user intent survives agent death
+        assert state.session_labels["PROF1/app:abc"] == "label1"
+        assert "PROF1/app:abc" in state.manual_labels
+        # PROF2 window should remain untouched
+        assert "PROF2/app:def" in state.active_windows
+
+    def test_multi_mode_removes_non_manual_label(self) -> None:
+        """_prune_dead_agents_multi removes auto-resolved labels when window is pruned."""
+        from hq.sidebar import DEAD_SESSION_TIMEOUT, _prune_dead_agents_multi
+
+        state = SidebarState(
+            active_windows={"PROF1/app:abc": "app"},
+            agent_statuses={"PROF1/app:abc": AgentStatus.OFFLINE},
+            session_labels={"PROF1/app:abc": "auto label"},
+            manual_labels=set(),  # NOT a manual label
+        )
+        import time
+        state.dead_since = {
+            "PROF1/app:abc": time.monotonic() - DEAD_SESSION_TIMEOUT - 1,
+        }
+        tmux = _MockTmuxSessionForPrune(["app:abc"])
+
+        _prune_dead_agents_multi(state, "PROF1", tmux)
+
         assert "PROF1/app:abc" not in state.active_windows
         assert "PROF1/app:abc" not in state.agent_statuses
         assert "PROF1/app:abc" not in state.session_labels
-        assert "PROF1/app:abc" not in state.manual_labels
-        # PROF2 window should remain untouched
-        assert "PROF2/app:def" in state.active_windows
 
     def test_multi_mode_kills_tmux_by_bare_name(self) -> None:
         """Multi-mode strips prefix when killing tmux window."""

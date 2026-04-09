@@ -2059,8 +2059,10 @@ def _prune_dead_windows(
     for wname in expired:
         del state.active_windows[wname]
         del state.dead_since[wname]
-        state.session_labels.pop(wname, None)
-        state.manual_labels.discard(wname)
+        # Preserve manual labels — they represent permanent user intent and must
+        # survive window disappearance so they reload correctly on next restart.
+        if wname not in state.manual_labels:
+            state.session_labels.pop(wname, None)
         changed = True
 
     if changed:
@@ -2102,8 +2104,10 @@ def _prune_dead_agents(
         # Clean up all state dicts
         state.active_windows.pop(window_name, None)
         state.agent_statuses.pop(window_name, None)
-        state.session_labels.pop(window_name, None)
-        state.manual_labels.discard(window_name)
+        # Preserve manual labels — they represent permanent user intent and must
+        # survive agent death so they reload correctly on next restart.
+        if window_name not in state.manual_labels:
+            state.session_labels.pop(window_name, None)
         state.dead_since.pop(window_name, None)
 
 
@@ -2143,8 +2147,10 @@ def _prune_dead_agents_multi(
             pass
         state.active_windows.pop(wkey, None)
         state.agent_statuses.pop(wkey, None)
-        state.session_labels.pop(wkey, None)
-        state.manual_labels.discard(wkey)
+        # Preserve manual labels — they represent permanent user intent and must
+        # survive agent death so they reload correctly on next restart.
+        if wkey not in state.manual_labels:
+            state.session_labels.pop(wkey, None)
         state.dead_since.pop(wkey, None)
 
 
@@ -2505,8 +2511,10 @@ def _prune_dead_windows_multi(
     for wkey in expired:
         del state.active_windows[wkey]
         del state.dead_since[wkey]
-        state.session_labels.pop(wkey, None)
-        state.manual_labels.discard(wkey)
+        # Preserve manual labels — they represent permanent user intent and must
+        # survive window disappearance so they reload correctly on next restart.
+        if wkey not in state.manual_labels:
+            state.session_labels.pop(wkey, None)
 
 
 def _resolve_session_labels_multi(
