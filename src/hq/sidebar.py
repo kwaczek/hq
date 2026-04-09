@@ -1388,6 +1388,7 @@ def handle_key(
                                 break
                         except Exception:
                             pass
+                    _focus_right_pane()
             state.hint_mode = False
             state.hint_labels = {}
 

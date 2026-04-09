@@ -3430,6 +3430,48 @@ def test_hint_mode_jump_to_session() -> None:
     assert state.hint_mode is False
 
 
+def test_hint_mode_jump_to_session_focuses_right_pane() -> None:
+    """Fast-jumping to a session should also focus the right tmux pane."""
+    profile = _make_profile(
+        projects=[
+            {"name": "alpha", "path": "alpha"},
+        ]
+    )
+    state = SidebarState(
+        mode=SidebarMode.PROJECT_LIST,
+        project_index=0,
+        active_windows={"alpha:s1": "alpha"},
+    )
+    state = handle_key("f", state, profile, tmux_session=None)
+    assert state.hint_mode is True
+    # "a" -> project, "b" -> session
+    with patch("hq.sidebar._focus_right_pane") as mock_focus:
+        state = handle_key("b", state, profile, tmux_session=None)
+        mock_focus.assert_called_once()
+    assert state.nav_level == 1
+
+
+def test_hint_mode_jump_to_project_does_not_focus_right_pane() -> None:
+    """Fast-jumping to a project should NOT focus the right tmux pane."""
+    profile = _make_profile(
+        projects=[
+            {"name": "alpha", "path": "alpha"},
+        ]
+    )
+    state = SidebarState(
+        mode=SidebarMode.PROJECT_LIST,
+        project_index=0,
+        active_windows={"alpha:s1": "alpha"},
+    )
+    state = handle_key("f", state, profile, tmux_session=None)
+    assert state.hint_mode is True
+    # "a" -> project
+    with patch("hq.sidebar._focus_right_pane") as mock_focus:
+        state = handle_key("a", state, profile, tmux_session=None)
+        mock_focus.assert_not_called()
+    assert state.nav_level == 0
+
+
 def test_hint_mode_cancel_on_other_key() -> None:
     """Pressing a non-hint key (e.g. j) while in hint mode cancels it."""
     profile = _make_profile(
