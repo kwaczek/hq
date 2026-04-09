@@ -3181,7 +3181,7 @@ class TestDeadSessionRelaunch:
     """Tests for Enter on dead session to relaunch."""
 
     def test_enter_on_dead_session_cleans_up_and_relaunches(self) -> None:
-        """Pressing Enter on a dead session removes dead state and calls _launch_new_session."""
+        """Pressing Enter on a dead session removes dead state and falls back to new session when no JSONL match."""
         import time
         from unittest.mock import patch, MagicMock
 
@@ -3198,15 +3198,57 @@ class TestDeadSessionRelaunch:
             dead_since={"my-app:abc123": time.monotonic() - 5},
         )
 
-        with patch("hq.sidebar._launch_new_session") as mock_launch:
+        with patch("hq.sidebar._find_session_for_window", return_value=None), \
+             patch("hq.sidebar._launch_new_session") as mock_launch:
             result = handle_key("\r", state, profile, tmux_session=MagicMock())
 
         # Old dead session state should be cleaned up
         assert "my-app:abc123" not in result.dead_since
         assert "my-app:abc123" not in result.active_windows
         assert "my-app:abc123" not in result.session_labels
-        # _launch_new_session should have been called
+        # _launch_new_session should have been called as fallback
         mock_launch.assert_called_once()
+
+    def test_enter_on_dead_session_resumes_matching_session(self) -> None:
+        """Pressing Enter on a dead session resumes it when a matching Claude session is found."""
+        import time
+        from datetime import datetime
+        from unittest.mock import patch, MagicMock
+
+        from hq.sessions import SessionInfo
+
+        profile = _make_profile(
+            projects=[{"name": "my-app", "path": "my-app"}]
+        )
+        state = SidebarState(
+            mode=SidebarMode.PROJECT_LIST,
+            project_index=0,
+            nav_level=1,
+            session_index=0,
+            active_windows={"my-app:abc12345": "my-app"},
+            session_labels={"my-app:abc12345": "Fix login"},
+            dead_since={"my-app:abc12345": time.monotonic() - 5},
+        )
+
+        fake_session = SessionInfo(
+            session_id="abc12345-6789-0000-1111-222233334444",
+            first_ts=datetime(2026, 4, 8, 10, 0),
+            last_ts=datetime(2026, 4, 8, 11, 0),
+            user_msg_count=5,
+            last_prompt="fix the login bug",
+        )
+
+        with patch("hq.sidebar._find_session_for_window", return_value=fake_session), \
+             patch("hq.sidebar._launch_resume_session") as mock_resume, \
+             patch("hq.sidebar._launch_new_session") as mock_new:
+            result = handle_key("\r", state, profile, tmux_session=MagicMock())
+
+        # Old dead session state should be cleaned up
+        assert "my-app:abc12345" not in result.dead_since
+        assert "my-app:abc12345" not in result.active_windows
+        # Should resume, not launch new
+        mock_resume.assert_called_once()
+        mock_new.assert_not_called()
 
     def test_enter_on_live_session_does_not_relaunch(self) -> None:
         """Pressing Enter on a live session switches window, does not relaunch."""
@@ -3234,6 +3276,69 @@ class TestDeadSessionRelaunch:
 
         mock_launch.assert_not_called()
         mock_win.select.assert_called_once()
+
+
+class TestFindSessionForWindow:
+    """Tests for _find_session_for_window helper."""
+
+    def test_matches_session_by_id_prefix(self) -> None:
+        """Window name suffix matches a Claude session ID prefix."""
+        from datetime import datetime
+        from unittest.mock import patch
+        from hq.sidebar import _find_session_for_window
+        from hq.sessions import SessionInfo
+
+        matching = SessionInfo(
+            session_id="abc12345-6789-0000-1111-222233334444",
+            first_ts=datetime(2026, 4, 8, 10, 0),
+            last_ts=datetime(2026, 4, 8, 11, 0),
+            user_msg_count=5,
+            last_prompt="fix login",
+        )
+        other = SessionInfo(
+            session_id="zzz99999-0000-0000-0000-000000000000",
+            first_ts=datetime(2026, 4, 8, 9, 0),
+            last_ts=datetime(2026, 4, 8, 12, 0),
+            user_msg_count=3,
+            last_prompt="other",
+        )
+        with patch("hq.sidebar.list_sessions", return_value=[other, matching]):
+            result = _find_session_for_window("my-app:abc12345", "/some/path")
+        assert result is matching
+
+    def test_falls_back_to_most_recent_when_no_prefix_match(self) -> None:
+        """When no session ID matches the suffix, returns the most recent session."""
+        from datetime import datetime
+        from unittest.mock import patch
+        from hq.sidebar import _find_session_for_window
+        from hq.sessions import SessionInfo
+
+        recent = SessionInfo(
+            session_id="zzz99999-0000-0000-0000-000000000000",
+            first_ts=datetime(2026, 4, 8, 9, 0),
+            last_ts=datetime(2026, 4, 8, 12, 0),
+            user_msg_count=3,
+            last_prompt="recent session",
+        )
+        with patch("hq.sidebar.list_sessions", return_value=[recent]):
+            result = _find_session_for_window("my-app:x1y2z3", "/some/path")
+        assert result is recent
+
+    def test_returns_none_when_no_sessions(self) -> None:
+        """Returns None when there are no Claude sessions for the project."""
+        from unittest.mock import patch
+        from hq.sidebar import _find_session_for_window
+
+        with patch("hq.sidebar.list_sessions", return_value=[]):
+            result = _find_session_for_window("my-app:abc123", "/some/path")
+        assert result is None
+
+    def test_returns_none_for_window_name_without_colon(self) -> None:
+        """Returns None for malformed window names without a colon separator."""
+        from hq.sidebar import _find_session_for_window
+
+        result = _find_session_for_window("my-app", "/some/path")
+        assert result is None
 
 
 # ---------------------------------------------------------------------------

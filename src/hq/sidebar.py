@@ -1225,7 +1225,7 @@ def handle_key(
                 elif state.session_index < len(sessions):
                     wname = sessions[state.session_index]
                     if wname in state.dead_since:
-                        # Dead session: clean up and relaunch
+                        # Dead session: resume instead of creating new
                         pname = state.active_windows.get(wname)
                         if pname:
                             proj = next((p for p in profile.projects if p.name == pname), None)
@@ -1236,8 +1236,12 @@ def handle_key(
                                 del state.active_windows[wname]
                                 state.session_labels.pop(wname, None)
                                 state.manual_labels.discard(wname)
-                                # Launch a fresh session
-                                _launch_new_session(state, proj, abs_path, tmux_session, profile)
+                                # Try to resume the dead session by matching its ID
+                                session_info = _find_session_for_window(wname, str(abs_path))
+                                if session_info:
+                                    _launch_resume_session(state, proj, abs_path, session_info, tmux_session, profile)
+                                else:
+                                    _launch_new_session(state, proj, abs_path, tmux_session, profile)
                                 _focus_right_pane()
                     else:
                         # Enter on a live session -> switch tmux window
@@ -1649,7 +1653,7 @@ def _handle_key_multi(
                     real_wname = wkey[len(prefix):] if wkey.startswith(prefix) else wkey
 
                     if wkey in state.dead_since:
-                        # Dead session: clean up and relaunch
+                        # Dead session: resume instead of creating new
                         pname = state.active_windows.get(wkey)
                         if pname:
                             proj = next((p for p in prof.projects if p.name == pname), None)
@@ -1660,7 +1664,12 @@ def _handle_key_multi(
                                 state.session_labels.pop(wkey, None)
                                 state.manual_labels.discard(wkey)
                                 ts = _get_tmux_session_for_profile(prof)
-                                _launch_new_session(state, proj, abs_path, ts, prof)
+                                # Try to resume the dead session by matching its ID
+                                session_info = _find_session_for_window(real_wname, str(abs_path))
+                                if session_info:
+                                    _launch_resume_session(state, proj, abs_path, session_info, ts, prof)
+                                else:
+                                    _launch_new_session(state, proj, abs_path, ts, prof)
                     else:
                         # Switch tmux client to this profile's session
                         subprocess.run(
@@ -1904,6 +1913,31 @@ def _rekey_new_window(state: SidebarState, profile: Profile) -> None:
         if old_key in state.manual_labels:
             state.manual_labels.discard(old_key)
             state.manual_labels.add(new_key)
+
+
+def _find_session_for_window(window_name: str, project_path: str) -> SessionInfo | None:
+    """Find the Claude session that was running in a dead tmux window.
+
+    Window names follow the format ``project:suffix`` where suffix is either
+    a session_id[:8] (for resumed sessions) or a sha1[:6] (for new sessions).
+    Tries prefix match first, then falls back to the most recent session.
+    """
+    # Extract the suffix after the last ':'
+    if ":" not in window_name:
+        return None
+    suffix = window_name.rsplit(":", 1)[1]
+
+    sessions = list_sessions(project_path, limit=20)
+    if not sessions:
+        return None
+
+    # Try exact prefix match against Claude session IDs
+    for info in sessions:
+        if info.session_id.startswith(suffix):
+            return info
+
+    # Fallback: return the most recent session (likely the one that just died)
+    return sessions[0]
 
 
 def _get_agent_command(profile: Profile) -> str:
