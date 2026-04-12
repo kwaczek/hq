@@ -18,21 +18,27 @@ _naming_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="ai-name
 # Maps window_name -> in-flight Future
 _pending_names: dict[str, Future] = {}  # type: ignore[type-arg]
 
-# Persistence file for session labels
-_LABELS_FILE = Path.home() / ".config" / "hq" / "session_labels.json"
+# Legacy shared labels file (used by single-process installs before per-profile fix)
+_LEGACY_LABELS_FILE = Path.home() / ".config" / "hq" / "session_labels.json"
+
+# Keep for backward compat with tests that patch _LABELS_FILE directly
+_LABELS_FILE = _LEGACY_LABELS_FILE
 
 
-def load_session_labels() -> tuple[dict[str, str], set[str]]:
-    """Load persisted session labels and manual flags from disk.
+def _labels_file(profile_name: str) -> Path:
+    """Return the per-profile labels file path.
 
-    Returns (labels_dict, manual_set). The manual_set contains window names
-    whose labels were explicitly set by the user (R rename) or AI naming (N).
-
-    Handles migration from the old flat-dict format (all labels treated as manual).
+    Each profile writes to its own file so concurrent sidebar processes
+    (one per profile) never overwrite each other's data.
     """
+    return Path.home() / ".config" / "hq" / f"session_labels_{profile_name}.json"
+
+
+def _load_from_file(path: Path) -> tuple[dict[str, str], set[str]] | None:
+    """Read and parse one labels file.  Returns None on missing / corrupt file."""
     try:
-        if _LABELS_FILE.exists():
-            data = json.loads(_LABELS_FILE.read_text())
+        if path.exists():
+            data = json.loads(path.read_text())
             if isinstance(data, dict) and "labels" in data:
                 labels = data.get("labels", {})
                 manual = set(data.get("manual_labels", []))
@@ -42,26 +48,60 @@ def load_session_labels() -> tuple[dict[str, str], set[str]]:
                 return data, set(data.keys())
     except (json.JSONDecodeError, OSError):
         pass
-    return {}, set()
+    return None
 
 
-def save_session_labels(labels: dict[str, str], manual_labels: set[str] | None = None) -> None:
+def load_session_labels(profile_name: str = "") -> tuple[dict[str, str], set[str]]:
+    """Load persisted session labels and manual flags from disk.
+
+    Returns (labels_dict, manual_set). The manual_set contains window names
+    whose labels were explicitly set by the user (R rename) or AI naming (N).
+
+    When ``profile_name`` is provided, reads from the per-profile file
+    (``session_labels_{profile_name}.json``).  Falls back to the legacy shared
+    file for one-time migration if the per-profile file doesn't exist yet.
+
+    Handles migration from the old flat-dict format (all labels treated as manual).
+    """
+    if profile_name:
+        result = _load_from_file(_labels_file(profile_name))
+        if result is not None:
+            return result
+        # Per-profile file absent — try legacy shared file for migration
+        result = _load_from_file(_LEGACY_LABELS_FILE)
+        if result is not None:
+            return result
+        return {}, set()
+
+    # Fallback: no profile_name — use legacy shared file (tests / old callers)
+    result = _load_from_file(_LEGACY_LABELS_FILE)
+    return result if result is not None else ({}, set())
+
+
+def save_session_labels(
+    labels: dict[str, str],
+    manual_labels: set[str] | None = None,
+    profile_name: str = "",
+) -> None:
     """Persist session labels and manual flags to disk.
 
     Args:
         labels: All session labels (manual + auto-resolved).
         manual_labels: Window names with manually set labels. If None,
             all labels are assumed manual (backward compat).
+        profile_name: When provided, writes to the per-profile file so
+            concurrent sidebar processes don't overwrite each other.
     """
+    target = _labels_file(profile_name) if profile_name else _LEGACY_LABELS_FILE
     try:
-        _LABELS_FILE.parent.mkdir(parents=True, exist_ok=True)
+        target.parent.mkdir(parents=True, exist_ok=True)
         if manual_labels is None:
             manual_labels = set(labels.keys())
         data = {
             "labels": labels,
             "manual_labels": sorted(manual_labels & set(labels.keys())),
         }
-        _LABELS_FILE.write_text(json.dumps(data, indent=2))
+        target.write_text(json.dumps(data, indent=2))
     except OSError:
         pass
 
@@ -196,7 +236,8 @@ def collect_ai_names(state: SidebarState) -> None:
             if label is not None and (window_name not in state.manual_labels or currently_naming):
                 state.session_labels[window_name] = label
                 state.manual_labels.add(window_name)
-                save_session_labels(state.session_labels, state.manual_labels)
+                profile_name = getattr(state, "profile_name", "")
+                save_session_labels(state.session_labels, state.manual_labels, profile_name)
             elif label is None and currently_naming:
                 # AI naming failed — restore the window to its tmux ID display
                 # by removing the placeholder, so the fallback display_wname is used

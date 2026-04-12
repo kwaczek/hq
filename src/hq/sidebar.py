@@ -97,6 +97,7 @@ class SidebarState:
     hint_labels: dict[str, tuple[int, int]] = field(default_factory=dict)  # letter -> (proj_idx, sess_idx); sess_idx=-1 means project level
     window_agent_types: dict[str, str] = field(default_factory=dict)  # window_name -> agent name (e.g. "codex", "claude")
     previous_tmux_window: str | None = None  # last active tmux window (for quick-switch)
+    profile_name: str = ""                   # set to profile.name in single-mode for per-profile label files
 
 
 # ---------------------------------------------------------------------------
@@ -946,7 +947,7 @@ def _apply_rename(state: "SidebarState", profile: "Profile") -> None:
         window_name = target[len("session:"):]
         state.session_labels[window_name] = new_name
         state.manual_labels.add(window_name)
-        save_session_labels(state.session_labels, state.manual_labels)
+        save_session_labels(state.session_labels, state.manual_labels, state.profile_name)
 
     elif target.startswith("project:"):
         proj_idx = int(target[len("project:"):])
@@ -1507,7 +1508,8 @@ def handle_key(
                                 if all_files:
                                     jsonl_path = all_files[0]
                             if jsonl_path is not None:
-                                state.manual_labels.discard(wname)  # allow AI to overwrite
+                                # Do not clear manual_labels here — the AI naming callback
+                                # will handle that only if a name successfully resolves.
                                 state.session_labels[wname] = "naming..."
                                 request_ai_name(wname, jsonl_path, state)
 
@@ -2312,7 +2314,7 @@ def _prune_dead_windows(
         changed = True
 
     if changed:
-        save_session_labels(state.session_labels, state.manual_labels)
+        save_session_labels(state.session_labels, state.manual_labels, state.profile_name)
 
 
 def _prune_dead_agents(
@@ -2489,6 +2491,10 @@ def run_sidebar(profile: Profile, *, all_profiles: list[Profile] | None = None) 
     if all_profiles is not None:
         state.multi_mode = True
         state.profiles = all_profiles
+    else:
+        # Single-mode: scope label files to this profile so concurrent sidebar
+        # processes (one per profile) never overwrite each other's data.
+        state.profile_name = profile.name
 
     # Connect to libtmux lazily (Pitfall 1: retry if tmux session not yet ready)
     tmux_session = None
@@ -2539,7 +2545,7 @@ def run_sidebar(profile: Profile, *, all_profiles: list[Profile] | None = None) 
     # Manual labels are always loaded — they are user-set and must survive even if
     # active_windows rebuild is incomplete. Auto-resolved labels are only loaded for
     # windows currently in active_windows (they get recomputed each poll cycle).
-    saved_labels, saved_manual = load_session_labels()
+    saved_labels, saved_manual = load_session_labels(state.profile_name)
     for wname in saved_manual:
         if wname in saved_labels:
             state.session_labels[wname] = saved_labels[wname]
@@ -2692,7 +2698,7 @@ def run_sidebar(profile: Profile, *, all_profiles: list[Profile] | None = None) 
             _unregister_tmux_fastjump(_tmux_session_name)
             _unregister_tmux_quickswitch(_tmux_session_name)
         # Persist labels on quit so manual names survive restarts
-        save_session_labels(state.session_labels, state.manual_labels)
+        save_session_labels(state.session_labels, state.manual_labels, state.profile_name)
 
 
 def _rebuild_active_windows_multi(

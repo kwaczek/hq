@@ -429,7 +429,7 @@ class TestSessionLabelPersistence:
     def test_round_trip_with_manual_labels(self, tmp_path: Path) -> None:
         """Manual labels are preserved through save/load cycle."""
         labels_file = tmp_path / "session_labels.json"
-        with patch.object(naming, "_LABELS_FILE", labels_file):
+        with patch.object(naming, "_LEGACY_LABELS_FILE", labels_file):
             from hq.naming import load_session_labels, save_session_labels
             save_session_labels(
                 {"win:a": "my task", "win:b": "last msg"},
@@ -442,7 +442,7 @@ class TestSessionLabelPersistence:
     def test_auto_resolved_labels_not_manual_after_reload(self, tmp_path: Path) -> None:
         """Auto-resolved labels are saved but not marked manual on reload."""
         labels_file = tmp_path / "session_labels.json"
-        with patch.object(naming, "_LABELS_FILE", labels_file):
+        with patch.object(naming, "_LEGACY_LABELS_FILE", labels_file):
             from hq.naming import load_session_labels, save_session_labels
             save_session_labels(
                 {"win:a": "manual name", "win:b": "auto resolved"},
@@ -456,7 +456,7 @@ class TestSessionLabelPersistence:
         """Old flat-dict format is migrated: all labels treated as manual."""
         labels_file = tmp_path / "session_labels.json"
         labels_file.write_text(json.dumps({"win:a": "old label", "win:b": "other"}))
-        with patch.object(naming, "_LABELS_FILE", labels_file):
+        with patch.object(naming, "_LEGACY_LABELS_FILE", labels_file):
             from hq.naming import load_session_labels
             loaded_labels, loaded_manual = load_session_labels()
         assert loaded_labels == {"win:a": "old label", "win:b": "other"}
@@ -465,7 +465,7 @@ class TestSessionLabelPersistence:
     def test_load_returns_empty_for_missing_file(self, tmp_path: Path) -> None:
         """Returns empty structures when file does not exist."""
         labels_file = tmp_path / "nonexistent.json"
-        with patch.object(naming, "_LABELS_FILE", labels_file):
+        with patch.object(naming, "_LEGACY_LABELS_FILE", labels_file):
             from hq.naming import load_session_labels
             labels, manual = load_session_labels()
         assert labels == {}
@@ -474,7 +474,7 @@ class TestSessionLabelPersistence:
     def test_save_none_manual_labels_defaults_to_all(self, tmp_path: Path) -> None:
         """When manual_labels=None, all labels are saved as manual."""
         labels_file = tmp_path / "session_labels.json"
-        with patch.object(naming, "_LABELS_FILE", labels_file):
+        with patch.object(naming, "_LEGACY_LABELS_FILE", labels_file):
             from hq.naming import load_session_labels, save_session_labels
             save_session_labels({"win:a": "label"}, None)
             _, loaded_manual = load_session_labels()
@@ -483,13 +483,65 @@ class TestSessionLabelPersistence:
     def test_stale_manual_labels_pruned_on_save(self, tmp_path: Path) -> None:
         """Manual labels for windows no longer in labels dict are not saved."""
         labels_file = tmp_path / "session_labels.json"
-        with patch.object(naming, "_LABELS_FILE", labels_file):
+        with patch.object(naming, "_LEGACY_LABELS_FILE", labels_file):
             from hq.naming import load_session_labels, save_session_labels
             # win:gone is in manual_labels but not in labels
             save_session_labels({"win:a": "label"}, {"win:a", "win:gone"})
             _, loaded_manual = load_session_labels()
         assert loaded_manual == {"win:a"}
         assert "win:gone" not in loaded_manual
+
+    # ------------------------------------------------------------------
+    # Per-profile file isolation
+    # ------------------------------------------------------------------
+
+    def test_per_profile_round_trip(self, tmp_path: Path) -> None:
+        """Per-profile save/load round-trips correctly."""
+        with patch.object(naming, "_labels_file", lambda p: tmp_path / f"session_labels_{p}.json"):
+            from hq.naming import load_session_labels, save_session_labels
+            save_session_labels({"win:a": "work task"}, {"win:a"}, profile_name="WORK")
+            loaded_labels, loaded_manual = load_session_labels("WORK")
+        assert loaded_labels == {"win:a": "work task"}
+        assert loaded_manual == {"win:a"}
+
+    def test_per_profile_isolation(self, tmp_path: Path) -> None:
+        """Two profiles write to separate files and never overwrite each other."""
+        with patch.object(naming, "_labels_file", lambda p: tmp_path / f"session_labels_{p}.json"):
+            with patch.object(naming, "_LEGACY_LABELS_FILE", tmp_path / "session_labels.json"):
+                from hq.naming import load_session_labels, save_session_labels
+
+                # WORK profile saves a label
+                save_session_labels({"win:work": "work label"}, {"win:work"}, profile_name="WORK")
+
+                # PERSONAL profile saves its own label
+                save_session_labels({"win:personal": "personal label"}, {"win:personal"}, profile_name="PERSONAL")
+
+                # WORK profile saves again (simulating a prune event with stale state)
+                save_session_labels({"win:work": "work label"}, {"win:work"}, profile_name="WORK")
+
+                # PERSONAL labels are still intact
+                personal_labels, personal_manual = load_session_labels("PERSONAL")
+                work_labels, work_manual = load_session_labels("WORK")
+
+        assert personal_labels == {"win:personal": "personal label"}
+        assert "win:personal" in personal_manual
+        assert work_labels == {"win:work": "work label"}
+        assert "win:work" in work_manual
+
+    def test_per_profile_migration_from_legacy_file(self, tmp_path: Path) -> None:
+        """First load of a per-profile file falls back to legacy shared file for migration."""
+        legacy_file = tmp_path / "session_labels.json"
+        legacy_file.write_text(json.dumps({
+            "labels": {"win:old": "migrated label"},
+            "manual_labels": ["win:old"],
+        }))
+        with patch.object(naming, "_labels_file", lambda p: tmp_path / f"session_labels_{p}.json"):
+            with patch.object(naming, "_LEGACY_LABELS_FILE", legacy_file):
+                from hq.naming import load_session_labels
+                # Per-profile file doesn't exist yet — should fall back to legacy
+                labels, manual = load_session_labels("WORK")
+        assert labels == {"win:old": "migrated label"}
+        assert manual == {"win:old"}
 
 
 class TestCollectAiNamesManualLabelInteraction:
@@ -516,7 +568,7 @@ class TestCollectAiNamesManualLabelInteraction:
         labels_file = tmp_path / "session_labels.json"
         state = self._make_state({"win:a": "naming..."}, set())
         with patch.object(naming, "_pending_names", {"win:a": self._make_done_future("auth fix")}):
-            with patch.object(naming, "_LABELS_FILE", labels_file):
+            with patch.object(naming, "_LEGACY_LABELS_FILE", labels_file):
                 collect_ai_names(state)
         assert state.session_labels["win:a"] == "auth fix"
         assert "win:a" in state.manual_labels
@@ -529,7 +581,7 @@ class TestCollectAiNamesManualLabelInteraction:
         # Window has manual flag (from prior rename) but label is "naming..." (user pressed N)
         state = self._make_state({"win:a": "naming..."}, {"win:a"})
         with patch.object(naming, "_pending_names", {"win:a": self._make_done_future("new topic")}):
-            with patch.object(naming, "_LABELS_FILE", labels_file):
+            with patch.object(naming, "_LEGACY_LABELS_FILE", labels_file):
                 collect_ai_names(state)
         assert state.session_labels["win:a"] == "new topic", (
             "AI result should replace 'naming...' even for manual-labeled windows"
@@ -541,7 +593,7 @@ class TestCollectAiNamesManualLabelInteraction:
         labels_file = tmp_path / "session_labels.json"
         state = self._make_state({"win:a": "my real label"}, {"win:a"})
         with patch.object(naming, "_pending_names", {"win:a": self._make_done_future("ai topic")}):
-            with patch.object(naming, "_LABELS_FILE", labels_file):
+            with patch.object(naming, "_LEGACY_LABELS_FILE", labels_file):
                 collect_ai_names(state)
         assert state.session_labels["win:a"] == "my real label", (
             "AI name must not overwrite an existing non-placeholder manual label"
@@ -552,7 +604,7 @@ class TestCollectAiNamesManualLabelInteraction:
         labels_file = tmp_path / "session_labels.json"
         state = self._make_state({"win:a": "naming..."}, set())
         with patch.object(naming, "_pending_names", {"win:a": self._make_done_future(None)}):
-            with patch.object(naming, "_LABELS_FILE", labels_file):
+            with patch.object(naming, "_LEGACY_LABELS_FILE", labels_file):
                 collect_ai_names(state)
         assert "win:a" not in state.session_labels, (
             "Failed AI naming should remove the 'naming...' placeholder"
