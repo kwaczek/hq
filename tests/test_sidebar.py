@@ -3870,3 +3870,82 @@ class TestGlobalFastJump:
         state = SidebarState()
         output = _render_to_str(profile, state)
         assert "^F" in output or "Ctrl+F" in output
+
+
+# ---------------------------------------------------------------------------
+# Quick-switch (Tab) — Alt-Tab style session toggle (#26)
+# ---------------------------------------------------------------------------
+
+
+class TestQuickSwitch:
+    """Tab key should toggle between current and previous active session."""
+
+    def _make_state_with_two_sessions(self) -> tuple[Profile, SidebarState]:
+        profile = _make_profile(projects=[{"name": "proj", "path": "proj"}])
+        state = SidebarState(
+            nav_level=1,
+            project_index=0,
+            session_index=0,
+            active_windows={"proj:aaa": "proj", "proj:bbb": "proj"},
+            active_tmux_window="proj:bbb",
+            previous_tmux_window="proj:aaa",
+        )
+        return profile, state
+
+    def test_tab_switches_to_previous_session(self) -> None:
+        profile, state = self._make_state_with_two_sessions()
+        with patch("hq.sidebar._focus_right_pane"):
+            handle_key("\t", state, profile, tmux_session=None)
+        assert state.active_tmux_window == "proj:aaa"
+        assert state.previous_tmux_window == "proj:bbb"
+
+    def test_tab_twice_returns_to_original(self) -> None:
+        profile, state = self._make_state_with_two_sessions()
+        with patch("hq.sidebar._focus_right_pane"):
+            handle_key("\t", state, profile, tmux_session=None)
+            handle_key("\t", state, profile, tmux_session=None)
+        assert state.active_tmux_window == "proj:bbb"
+        assert state.previous_tmux_window == "proj:aaa"
+
+    def test_tab_noop_without_previous(self) -> None:
+        profile = _make_profile(projects=[{"name": "proj", "path": "proj"}])
+        state = SidebarState(
+            nav_level=1,
+            project_index=0,
+            active_windows={"proj:aaa": "proj"},
+            active_tmux_window="proj:aaa",
+            previous_tmux_window=None,
+        )
+        handle_key("\t", state, profile, tmux_session=None)
+        assert state.active_tmux_window == "proj:aaa"
+
+    def test_tab_noop_when_previous_no_longer_active(self) -> None:
+        profile = _make_profile(projects=[{"name": "proj", "path": "proj"}])
+        state = SidebarState(
+            nav_level=1,
+            project_index=0,
+            active_windows={"proj:bbb": "proj"},
+            active_tmux_window="proj:bbb",
+            previous_tmux_window="proj:gone",  # no longer in active_windows
+        )
+        handle_key("\t", state, profile, tmux_session=None)
+        assert state.active_tmux_window == "proj:bbb"
+
+    def test_tab_navigates_sidebar_to_switched_session(self) -> None:
+        profile, state = self._make_state_with_two_sessions()
+        state.session_index = 1  # currently on bbb
+        with patch("hq.sidebar._focus_right_pane"):
+            handle_key("\t", state, profile, tmux_session=None)
+        # Should navigate sidebar to proj:aaa
+        assert state.nav_level == 1
+        # session_index should point to aaa in the session list
+        assert state.active_tmux_window == "proj:aaa"
+
+    def test_help_footer_shows_tab(self) -> None:
+        profile = _make_profile(projects=[{"name": "proj", "path": "proj"}])
+        state = SidebarState()
+        output = _render_to_str(profile, state)
+        assert "Tab" in output
+
+    def test_tab_in_sidebar_bound_keys(self) -> None:
+        assert "\t" in SIDEBAR_BOUND_KEYS

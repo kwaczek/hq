@@ -41,7 +41,7 @@ DEAD_SESSION_TIMEOUT = 30.0
 # Every single-character key bound in the sidebar (PROJECT_LIST mode + global quit).
 # Fast-jump hint generation skips these so hints never shadow a real shortcut.
 # Update this set whenever a new shortcut is added.
-SIDEBAR_BOUND_KEYS: set[str] = set("jklhrnfdqJK")
+SIDEBAR_BOUND_KEYS: set[str] = set("jklhrnfdqJK\t")
 
 
 def rich_color(color: str) -> str:
@@ -96,6 +96,19 @@ class SidebarState:
     hint_mode: bool = False                # True when fast-jump hint labels are visible
     hint_labels: dict[str, tuple[int, int]] = field(default_factory=dict)  # letter -> (proj_idx, sess_idx); sess_idx=-1 means project level
     window_agent_types: dict[str, str] = field(default_factory=dict)  # window_name -> agent name (e.g. "codex", "claude")
+    previous_tmux_window: str | None = None  # last active tmux window (for quick-switch)
+
+
+# ---------------------------------------------------------------------------
+# Active-window tracking helper
+# ---------------------------------------------------------------------------
+
+
+def _set_active_tmux_window(state: SidebarState, wname: str) -> None:
+    """Set active tmux window and remember the previous one for quick-switch."""
+    if state.active_tmux_window and state.active_tmux_window != wname:
+        state.previous_tmux_window = state.active_tmux_window
+    state.active_tmux_window = wname
 
 
 # ---------------------------------------------------------------------------
@@ -361,15 +374,16 @@ def render_sidebar(profile: Profile, state: SidebarState | int) -> RenderableTyp
     help_table.add_row("←→ h/l", "level", "n", "AI name")
     help_table.add_row("J/K", "reorder", "d", "delete")
     help_table.add_row("Enter", "select", "f / ^F", "jump")
-    help_table.add_row("Esc", "back", "q", "quit")
+    help_table.add_row("Tab", "prev session", "q", "quit")
+    help_table.add_row("Esc", "back", "", "")
 
     footer = Panel(help_table, border_style="dim", padding=(0, 0))
 
     # Sidebar panel wrapping the tree
     sidebar_panel = Panel(tree, border_style="dim")
 
-    # Help panel needs 6 lines: 4 text lines + 2 border lines
-    footer_size = 7  # 5 text lines + 2 border lines
+    # Help panel needs 6 lines + 2 border lines
+    footer_size = 8  # 6 text lines + 2 border lines
 
     # Build cross-profile footer panel if there are other profiles to show
     if footer_lines:
@@ -1401,7 +1415,7 @@ def handle_key(
                                 _focus_right_pane()
                     else:
                         # Enter on a live session -> switch tmux window
-                        state.active_tmux_window = wname
+                        _set_active_tmux_window(state, wname)
                         if tmux_session is not None:
                             try:
                                 wins = tmux_session.windows.filter(window_name=wname)
@@ -1533,7 +1547,7 @@ def handle_key(
                 sessions = _get_project_sessions(profile, state.active_windows, pi)
                 if si < len(sessions):
                     wname = sessions[si]
-                    state.active_tmux_window = wname
+                    _set_active_tmux_window(state, wname)
                     if tmux_session is not None:
                         try:
                             wins = tmux_session.windows.filter(window_name=wname)
@@ -1563,6 +1577,34 @@ def handle_key(
                 else:
                     state.delete_target = f"project:{state.project_index}"
                     state.mode = SidebarMode.CONFIRM_DELETE
+
+        elif key == "\t":
+            # Quick-switch to previous session (Alt-Tab style)
+            prev = state.previous_tmux_window
+            if prev and prev in state.active_windows and prev != state.active_tmux_window:
+                _set_active_tmux_window(state, prev)
+                if tmux_session is not None:
+                    try:
+                        wins = tmux_session.windows.filter(window_name=prev)
+                        for win in wins:
+                            win.select()
+                            break
+                    except Exception:
+                        pass
+                # Navigate sidebar to the switched session
+                pname = state.active_windows.get(prev)
+                if pname:
+                    for pi, proj in enumerate(profile.projects):
+                        if proj.name == pname:
+                            state.project_index = pi
+                            state.nav_level = 1
+                            sessions = _get_project_sessions(profile, state.active_windows, pi)
+                            for si, s in enumerate(sessions):
+                                if s == prev:
+                                    state.session_index = si
+                                    break
+                            break
+                _focus_right_pane()
 
     elif state.mode == SidebarMode.CONFIRM_DELETE:
         if key in ("y", "Y"):
@@ -2169,7 +2211,7 @@ def _launch_new_session(
         win.active_pane.send_keys(expanded, enter=True)
         state.active_windows[window_name] = proj.name  # type: ignore[attr-defined]
         state.window_agent_types[window_name] = agent_cmd.strip().split()[0]  # e.g. "codex", "claude"
-        state.active_tmux_window = window_name
+        _set_active_tmux_window(state, window_name)
         win.select()  # auto-focus the new session in the right panel
     except Exception:
         pass
@@ -2207,7 +2249,7 @@ def _launch_resume_session(
         win.active_pane.send_keys(resume_cmd, enter=True)
         state.active_windows[window_name] = proj.name  # type: ignore[attr-defined]
         state.window_agent_types[window_name] = agent_cmd.strip().split()[0]
-        state.active_tmux_window = window_name
+        _set_active_tmux_window(state, window_name)
         win.select()  # auto-focus the resumed session in the right panel
     except Exception:
         pass
