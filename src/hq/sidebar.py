@@ -41,7 +41,7 @@ DEAD_SESSION_TIMEOUT = 30.0
 # Every single-character key bound in the sidebar (PROJECT_LIST mode + global quit).
 # Fast-jump hint generation skips these so hints never shadow a real shortcut.
 # Update this set whenever a new shortcut is added.
-SIDEBAR_BOUND_KEYS: set[str] = set("jklhrnfdqJK\t")
+SIDEBAR_BOUND_KEYS: set[str] = set("jklhrnfdqJK")
 
 
 def rich_color(color: str) -> str:
@@ -374,8 +374,8 @@ def render_sidebar(profile: Profile, state: SidebarState | int) -> RenderableTyp
     help_table.add_row("←→ h/l", "level", "n", "AI name")
     help_table.add_row("J/K", "reorder", "d", "delete")
     help_table.add_row("Enter", "select", "f / ^F", "jump")
-    help_table.add_row("Tab/^]", "prev session", "q", "quit")
-    help_table.add_row("Esc", "back", "", "")
+    help_table.add_row("Esc", "back", "^]", "prev session")
+    help_table.add_row("q", "quit", "", "")
 
     footer = Panel(help_table, border_style="dim", padding=(0, 0))
 
@@ -1612,34 +1612,6 @@ def handle_key(
                     state.delete_target = f"project:{state.project_index}"
                     state.mode = SidebarMode.CONFIRM_DELETE
 
-        elif key == "\t":
-            # Quick-switch to previous session (Alt-Tab style)
-            prev = state.previous_tmux_window
-            if prev and prev in state.active_windows and prev != state.active_tmux_window:
-                _set_active_tmux_window(state, prev)
-                if tmux_session is not None:
-                    try:
-                        wins = tmux_session.windows.filter(window_name=prev)
-                        for win in wins:
-                            win.select()
-                            break
-                    except Exception:
-                        pass
-                # Navigate sidebar to the switched session
-                pname = state.active_windows.get(prev)
-                if pname:
-                    for pi, proj in enumerate(profile.projects):
-                        if proj.name == pname:
-                            state.project_index = pi
-                            state.nav_level = 1
-                            sessions = _get_project_sessions(profile, state.active_windows, pi)
-                            for si, s in enumerate(sessions):
-                                if s == prev:
-                                    state.session_index = si
-                                    break
-                            break
-                _focus_right_pane()
-
     elif state.mode == SidebarMode.CONFIRM_DELETE:
         if key in ("y", "Y"):
             _execute_delete(state, profile, tmux_session)
@@ -2626,8 +2598,32 @@ def run_sidebar(profile: Profile, *, all_profiles: list[Profile] | None = None) 
                 if fifo_fd is not None and fifo_fd in ready[0]:
                     signal = _drain_fifo(fifo_fd)
                     if signal == "]":
-                        # Quick-switch: toggle to previous session from right panel
-                        handle_key("\t", state, profile, tmux_session)
+                        # Quick-switch: swap to previous session, stay on right panel
+                        prev = state.previous_tmux_window
+                        if prev and prev in state.active_windows and prev != state.active_tmux_window:
+                            _set_active_tmux_window(state, prev)
+                            if tmux_session is not None:
+                                try:
+                                    wins = tmux_session.windows.filter(window_name=prev)
+                                    for win in wins:
+                                        win.select()
+                                        break
+                                except Exception:
+                                    pass
+                            # Update sidebar cursor to reflect the switch
+                            pname = state.active_windows.get(prev)
+                            if pname:
+                                for pi, proj in enumerate(profile.projects):
+                                    if proj.name == pname:
+                                        state.project_index = pi
+                                        state.nav_level = 1
+                                        sessions = _get_project_sessions(profile, state.active_windows, pi)
+                                        for si, s in enumerate(sessions):
+                                            if s == prev:
+                                                state.session_index = si
+                                                break
+                                        break
+                            state._dirty = True
                     elif signal:
                         # Fast-jump: activate hint mode as if 'f' was pressed locally
                         _focus_left_pane()
