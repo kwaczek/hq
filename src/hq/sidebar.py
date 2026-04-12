@@ -374,7 +374,7 @@ def render_sidebar(profile: Profile, state: SidebarState | int) -> RenderableTyp
     help_table.add_row("←→ h/l", "level", "n", "AI name")
     help_table.add_row("J/K", "reorder", "d", "delete")
     help_table.add_row("Enter", "select", "f / ^F", "jump")
-    help_table.add_row("Tab", "prev session", "q", "quit")
+    help_table.add_row("Tab/^]", "prev session", "q", "quit")
     help_table.add_row("Esc", "back", "", "")
 
     footer = Panel(help_table, border_style="dim", padding=(0, 0))
@@ -1138,24 +1138,58 @@ def _unregister_tmux_fastjump(tmux_session_name: str) -> None:
         pass
 
 
-def _drain_fifo(fd: int) -> bool:
-    """Read and discard all available bytes from the FIFO.
+def _register_tmux_quickswitch(tmux_session_name: str) -> None:
+    """Bind Ctrl+] in the root key table to trigger quick-switch via FIFO."""
+    fifo = str(_fifo_path())
+    try:
+        subprocess.run(  # noqa: S603, S607
+            [
+                "tmux", "bind-key", "-n", "C-]",
+                "if-shell",
+                "tmux display-message -p '#{session_name}' | grep -q '^hq-'",
+                f"run-shell 'echo ] > {fifo}'",
+                "send-keys C-]",
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=2,
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        pass
 
-    Returns True if at least one byte was read (i.e. a trigger occurred).
+
+def _unregister_tmux_quickswitch(tmux_session_name: str) -> None:
+    """Remove the Ctrl+] root binding."""
+    try:
+        subprocess.run(  # noqa: S603, S607
+            ["tmux", "unbind-key", "-n", "C-]"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=2,
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        pass
+
+
+def _drain_fifo(fd: int) -> str:
+    """Read all available bytes from the FIFO and return as stripped string.
+
+    Returns the signal content (e.g. "f" for fast-jump, "]" for quick-switch),
+    or "" if nothing was read.
     """
-    triggered = False
+    buf = b""
     while True:
         try:
             data = os.read(fd, 256)
             if data:
-                triggered = True
+                buf += data
             else:
                 break
         except OSError as exc:
             if exc.errno in (errno.EAGAIN, errno.EWOULDBLOCK):
                 break
             raise
-    return triggered
+    return buf.decode("utf-8", errors="replace").strip()
 
 
 # ---------------------------------------------------------------------------
@@ -2558,11 +2592,13 @@ def run_sidebar(profile: Profile, *, all_profiles: list[Profile] | None = None) 
     if tmux_session is not None:
         _tmux_session_name = f"hq-{profile.name}"
         _register_tmux_fastjump(_tmux_session_name)
+        _register_tmux_quickswitch(_tmux_session_name)
     elif state.multi_mode and state.tmux_sessions:
         # Multi-mode: pick first available tmux session for the binding
         for pname in state.tmux_sessions:
             _tmux_session_name = f"hq-{pname}"
             _register_tmux_fastjump(_tmux_session_name)
+            _register_tmux_quickswitch(_tmux_session_name)
             break
 
     # Put terminal in cbreak mode so keypresses are captured immediately
@@ -2586,10 +2622,14 @@ def run_sidebar(profile: Profile, *, all_profiles: list[Profile] | None = None) 
                     watch_fds.append(fifo_fd)
                 ready = select.select(watch_fds, [], [], KEY_TIMEOUT)
 
-                # Check for global fast-jump trigger from tmux (Ctrl+F)
+                # Check for global triggers from tmux (Ctrl+F / Ctrl+])
                 if fifo_fd is not None and fifo_fd in ready[0]:
-                    if _drain_fifo(fifo_fd):
-                        # Activate hint mode as if 'f' was pressed locally
+                    signal = _drain_fifo(fifo_fd)
+                    if signal == "]":
+                        # Quick-switch: toggle to previous session from right panel
+                        handle_key("\t", state, profile, tmux_session)
+                    elif signal:
+                        # Fast-jump: activate hint mode as if 'f' was pressed locally
                         _focus_left_pane()
                         handle_key("f", state, profile, tmux_session)
 
@@ -2654,6 +2694,7 @@ def run_sidebar(profile: Profile, *, all_profiles: list[Profile] | None = None) 
         _cleanup_fastjump_fifo(fifo_fd)
         if _tmux_session_name is not None:
             _unregister_tmux_fastjump(_tmux_session_name)
+            _unregister_tmux_quickswitch(_tmux_session_name)
         # Persist labels on quit so manual names survive restarts
         save_session_labels(state.session_labels, state.manual_labels)
 

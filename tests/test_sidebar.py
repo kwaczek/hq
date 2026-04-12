@@ -3849,18 +3849,18 @@ class TestGlobalFastJump:
             wfd = _os.open(str(fifo_path), _os.O_WRONLY | _os.O_NONBLOCK)
             _os.write(wfd, b"f")
             _os.close(wfd)
-            assert _drain_fifo(fd) is True
+            assert _drain_fifo(fd) == "f"
         finally:
             _cleanup_fastjump_fifo(fd)
 
-    def test_drain_fifo_returns_false_when_empty(self) -> None:
-        """drain_fifo returns False when no data has been written."""
+    def test_drain_fifo_returns_empty_when_no_data(self) -> None:
+        """drain_fifo returns empty string when no data has been written."""
         from hq.sidebar import _cleanup_fastjump_fifo, _create_fastjump_fifo, _drain_fifo
 
         fd = _create_fastjump_fifo()
         assert fd is not None
         try:
-            assert _drain_fifo(fd) is False
+            assert _drain_fifo(fd) == ""
         finally:
             _cleanup_fastjump_fifo(fd)
 
