@@ -3913,3 +3913,66 @@ class TestQuickSwitch:
         state = SidebarState()
         output = _render_to_str(profile, state)
         assert "^]" in output
+
+
+# ---------------------------------------------------------------------------
+# Multi-profile FIFO isolation (Issue #27)
+# ---------------------------------------------------------------------------
+
+
+class TestMultiProfileFifoIsolation:
+    """Per-profile FIFOs so multiple sidebars don't overwrite each other."""
+
+    def test_fifo_path_includes_profile_name(self) -> None:
+        from hq.sidebar import _fifo_path
+
+        path = _fifo_path("PERSONAL")
+        assert "PERSONAL" in str(path)
+        assert "hq-fastjump-PERSONAL.fifo" in str(path)
+
+    def test_two_profiles_get_distinct_fifos(self) -> None:
+        from hq.sidebar import _fifo_path
+
+        p1 = _fifo_path("PERSONAL")
+        p2 = _fifo_path("WORK")
+        assert p1 != p2
+        assert "PERSONAL" in str(p1)
+        assert "WORK" in str(p2)
+
+    def test_create_and_cleanup_per_profile(self) -> None:
+        from hq.sidebar import _cleanup_fastjump_fifo, _create_fastjump_fifo, _fifo_path
+
+        fd1 = _create_fastjump_fifo("PROF_A")
+        fd2 = _create_fastjump_fifo("PROF_B")
+        assert fd1 is not None
+        assert fd2 is not None
+        assert _fifo_path("PROF_A").exists()
+        assert _fifo_path("PROF_B").exists()
+
+        # Cleaning up one profile's FIFO doesn't affect the other
+        _cleanup_fastjump_fifo(fd1, "PROF_A")
+        assert not _fifo_path("PROF_A").exists()
+        assert _fifo_path("PROF_B").exists()
+        _cleanup_fastjump_fifo(fd2, "PROF_B")
+        assert not _fifo_path("PROF_B").exists()
+
+    def test_write_to_correct_profile_fifo(self) -> None:
+        """Writing to one profile's FIFO doesn't trigger the other."""
+        import os as _os
+
+        from hq.sidebar import _cleanup_fastjump_fifo, _create_fastjump_fifo, _drain_fifo, _fifo_path
+
+        fd_a = _create_fastjump_fifo("ISOL_A")
+        fd_b = _create_fastjump_fifo("ISOL_B")
+        assert fd_a is not None and fd_b is not None
+        try:
+            # Write to profile A's FIFO only
+            wfd = _os.open(str(_fifo_path("ISOL_A")), _os.O_WRONLY | _os.O_NONBLOCK)
+            _os.write(wfd, b"f")
+            _os.close(wfd)
+
+            assert _drain_fifo(fd_a) == "f"
+            assert _drain_fifo(fd_b) == ""  # B should have nothing
+        finally:
+            _cleanup_fastjump_fifo(fd_a, "ISOL_A")
+            _cleanup_fastjump_fifo(fd_b, "ISOL_B")

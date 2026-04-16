@@ -1062,17 +1062,23 @@ def _execute_delete(
 _FIFO_DIR = Path("/tmp")  # noqa: S108
 
 
-def _fifo_path() -> Path:
-    """Return the named pipe path for this sidebar process."""
+def _fifo_path(profile_name: str | None = None) -> Path:
+    """Return the named pipe path for a sidebar process.
+
+    When *profile_name* is given the FIFO is keyed by profile (stable across
+    restarts).  Falls back to PID-based naming for backward compat in tests.
+    """
+    if profile_name:
+        return _FIFO_DIR / f"hq-fastjump-{profile_name}.fifo"
     return _FIFO_DIR / f"hq-fastjump-{os.getpid()}.fifo"
 
 
-def _create_fastjump_fifo() -> int | None:
+def _create_fastjump_fifo(profile_name: str | None = None) -> int | None:
     """Create the FIFO and return its fd opened for non-blocking reading.
 
     Returns None if the FIFO cannot be created (e.g. permission error).
     """
-    path = _fifo_path()
+    path = _fifo_path(profile_name)
     try:
         path.unlink(missing_ok=True)
         os.mkfifo(path, mode=stat.S_IRUSR | stat.S_IWUSR)
@@ -1084,7 +1090,7 @@ def _create_fastjump_fifo() -> int | None:
         return None
 
 
-def _cleanup_fastjump_fifo(fd: int | None) -> None:
+def _cleanup_fastjump_fifo(fd: int | None, profile_name: str | None = None) -> None:
     """Close the FIFO fd and remove the file."""
     if fd is not None:
         try:
@@ -1092,84 +1098,71 @@ def _cleanup_fastjump_fifo(fd: int | None) -> None:
         except OSError:
             pass
     try:
-        _fifo_path().unlink(missing_ok=True)
+        _fifo_path(profile_name).unlink(missing_ok=True)
     except OSError:
         pass
 
 
-def _register_tmux_fastjump(tmux_session_name: str) -> None:
-    """Bind Ctrl+F in the root key table to trigger the sidebar fast-jump FIFO.
+def _register_tmux_bindings(tmux_session_name: str) -> None:
+    """Register Ctrl+F (fast-jump) and Ctrl+] (quick-switch) in tmux.
 
-    Uses ``if-shell`` to gate on the session name starting with ``hq-`` so the
-    binding only fires inside HQ tmux sessions and doesn't steal Ctrl+F from
-    unrelated tmux sessions on the same server.
+    The bindings are **server-global** (root key table), so when multiple HQ
+    profiles run concurrently each one would overwrite the other's FIFO path.
+
+    Fix: the binding itself dynamically resolves the FIFO path from the current
+    tmux session name at trigger time.  ``#{session_name}`` is expanded by tmux
+    to e.g. ``hq-PERSONAL``, and the shell strips the ``hq-`` prefix to get the
+    profile name, then writes to ``/tmp/hq-fastjump-{PROFILE}.fifo``.
+    Non-HQ sessions fall through via ``send-keys``.
     """
-    fifo = str(_fifo_path())
-    # if-shell checks the session name; only writes to the FIFO for hq-* sessions.
-    # For non-HQ sessions, the key is sent through to the running process.
-    # Each argument to if-shell must be a separate list element so subprocess
-    # passes them as individual argv entries — no shell quoting needed.
-    try:
-        subprocess.run(  # noqa: S603, S607
-            [
-                "tmux", "bind-key", "-n", "C-f",
-                "if-shell",
-                "tmux display-message -p '#{session_name}' | grep -q '^hq-'",
-                f"run-shell 'echo f > {fifo}'",
-                "send-keys C-f",
-            ],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=2,
-        )
-    except (FileNotFoundError, subprocess.TimeoutExpired):
-        pass
+    fifo_dir = str(_FIFO_DIR)
+    # Shell snippet that extracts profile name from tmux session and writes to
+    # the correct per-profile FIFO.  Runs inside run-shell so #{session_name}
+    # is expanded by tmux before the shell sees it.
+    _write_f = f"echo f > {fifo_dir}/hq-fastjump-$(echo '#{{session_name}}' | sed 's/^hq-//').fifo"
+    _write_qs = f"echo ] > {fifo_dir}/hq-fastjump-$(echo '#{{session_name}}' | sed 's/^hq-//').fifo"
+    _is_hq = "tmux display-message -p '#{session_name}' | grep -q '^hq-'"
+
+    for key, write_cmd, passthrough in [
+        ("C-f", _write_f, "send-keys C-f"),
+        ("C-]", _write_qs, "send-keys C-]"),
+    ]:
+        try:
+            subprocess.run(  # noqa: S603, S607
+                [
+                    "tmux", "bind-key", "-n", key,
+                    "if-shell", _is_hq,
+                    f"run-shell '{write_cmd}'",
+                    passthrough,
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=2,
+            )
+        except (FileNotFoundError, subprocess.TimeoutExpired):
+            pass
 
 
-def _unregister_tmux_fastjump(tmux_session_name: str) -> None:
-    """Remove the Ctrl+F root binding."""
-    try:
-        subprocess.run(  # noqa: S603, S607
-            ["tmux", "unbind-key", "-n", "C-f"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=2,
-        )
-    except (FileNotFoundError, subprocess.TimeoutExpired):
-        pass
+def _unregister_tmux_bindings() -> None:
+    """Remove Ctrl+F and Ctrl+] root bindings.
 
-
-def _register_tmux_quickswitch(tmux_session_name: str) -> None:
-    """Bind Ctrl+] in the root key table to trigger quick-switch via FIFO."""
-    fifo = str(_fifo_path())
-    try:
-        subprocess.run(  # noqa: S603, S607
-            [
-                "tmux", "bind-key", "-n", "C-]",
-                "if-shell",
-                "tmux display-message -p '#{session_name}' | grep -q '^hq-'",
-                f"run-shell 'echo ] > {fifo}'",
-                "send-keys C-]",
-            ],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=2,
-        )
-    except (FileNotFoundError, subprocess.TimeoutExpired):
-        pass
-
-
-def _unregister_tmux_quickswitch(tmux_session_name: str) -> None:
-    """Remove the Ctrl+] root binding."""
-    try:
-        subprocess.run(  # noqa: S603, S607
-            ["tmux", "unbind-key", "-n", "C-]"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=2,
-        )
-    except (FileNotFoundError, subprocess.TimeoutExpired):
-        pass
+    Only called when **no** HQ sidebars remain (last one to exit cleans up).
+    We check for remaining hq-fastjump-*.fifo files — if any exist, another
+    sidebar is still running and the bindings should stay.
+    """
+    remaining = list(_FIFO_DIR.glob("hq-fastjump-*.fifo"))
+    if remaining:
+        return  # another sidebar is still alive — keep the bindings
+    for key in ("C-f", "C-]"):
+        try:
+            subprocess.run(  # noqa: S603, S607
+                ["tmux", "unbind-key", "-n", key],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=2,
+            )
+        except (FileNotFoundError, subprocess.TimeoutExpired):
+            pass
 
 
 def _drain_fifo(fd: int) -> str:
@@ -2564,19 +2557,20 @@ def run_sidebar(profile: Profile, *, all_profiles: list[Profile] | None = None) 
     POLL_INTERVAL = 2.0
     KEY_TIMEOUT = 0.25  # 250ms select timeout — reduces idle wakeups
 
-    # Global fast-jump: create FIFO and register tmux key binding (Ctrl+F)
-    fifo_fd = _create_fastjump_fifo()
+    # Global fast-jump / quick-switch: per-profile FIFO + shared tmux bindings.
+    # Each profile gets its own FIFO keyed by profile name so multiple sidebars
+    # can coexist.  The tmux binding dynamically resolves the FIFO from the
+    # current session name at trigger time (no overwrite on second sidebar).
+    _fifo_profile = profile.name
+    fifo_fd = _create_fastjump_fifo(_fifo_profile)
     _tmux_session_name: str | None = None
     if tmux_session is not None:
         _tmux_session_name = f"hq-{profile.name}"
-        _register_tmux_fastjump(_tmux_session_name)
-        _register_tmux_quickswitch(_tmux_session_name)
+        _register_tmux_bindings(_tmux_session_name)
     elif state.multi_mode and state.tmux_sessions:
-        # Multi-mode: pick first available tmux session for the binding
         for pname in state.tmux_sessions:
             _tmux_session_name = f"hq-{pname}"
-            _register_tmux_fastjump(_tmux_session_name)
-            _register_tmux_quickswitch(_tmux_session_name)
+            _register_tmux_bindings(_tmux_session_name)
             break
 
     # Put terminal in cbreak mode so keypresses are captured immediately
@@ -2692,11 +2686,10 @@ def run_sidebar(profile: Profile, *, all_profiles: list[Profile] | None = None) 
                     state._dirty = False
     finally:
         termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
-        # Clean up global fast-jump resources
-        _cleanup_fastjump_fifo(fifo_fd)
-        if _tmux_session_name is not None:
-            _unregister_tmux_fastjump(_tmux_session_name)
-            _unregister_tmux_quickswitch(_tmux_session_name)
+        # Clean up this profile's FIFO, then unbind tmux keys only if no
+        # other sidebar is still running (checked inside _unregister).
+        _cleanup_fastjump_fifo(fifo_fd, _fifo_profile)
+        _unregister_tmux_bindings()
         # Persist labels on quit so manual names survive restarts
         save_session_labels(state.session_labels, state.manual_labels, state.profile_name)
 
