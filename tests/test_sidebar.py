@@ -1296,6 +1296,89 @@ def test_prune_dead_windows_revives_returned_window() -> None:
     assert "my-app:abc" not in state.dead_since
 
 
+def test_prune_dead_windows_preserves_offline_agent_anchor() -> None:
+    """Regression for bug #28: when the tmux window is alive but the agent is OFFLINE,
+    _prune_dead_windows MUST NOT clobber the dead_since anchor that _prune_dead_agents
+    set. Otherwise the grace countdown resets every poll cycle (stuck at 28s forever).
+    """
+    import time
+
+    class _MockWindow:
+        def __init__(self, name: str) -> None:
+            self.window_name = name
+
+    anchor_ts = time.monotonic() - 5  # set 5s ago by _prune_dead_agents
+    state = SidebarState(
+        active_windows={"app:abc": "app"},
+        agent_statuses={"app:abc": AgentStatus.OFFLINE},
+        dead_since={"app:abc": anchor_ts},
+    )
+
+    class _MockTmuxSession:
+        @property
+        def windows(self):
+            return [_MockWindow("app:abc")]  # window still alive
+
+    _prune_dead_windows(state, _MockTmuxSession())
+
+    # The agent-death anchor MUST survive so the countdown keeps ticking.
+    assert "app:abc" in state.dead_since, "agent-death anchor was wiped (bug #28)"
+    assert state.dead_since["app:abc"] == anchor_ts, "anchor timestamp was reset"
+
+
+def test_prune_dead_windows_preserves_errored_agent_anchor() -> None:
+    """Regression for bug #28: ERRORED status must also preserve the dead_since anchor."""
+    import time
+
+    class _MockWindow:
+        def __init__(self, name: str) -> None:
+            self.window_name = name
+
+    anchor_ts = time.monotonic() - 5
+    state = SidebarState(
+        active_windows={"app:abc": "app"},
+        agent_statuses={"app:abc": AgentStatus.ERRORED},
+        dead_since={"app:abc": anchor_ts},
+    )
+
+    class _MockTmuxSession:
+        @property
+        def windows(self):
+            return [_MockWindow("app:abc")]
+
+    _prune_dead_windows(state, _MockTmuxSession())
+
+    assert "app:abc" in state.dead_since
+    assert state.dead_since["app:abc"] == anchor_ts
+
+
+def test_prune_dead_windows_clears_anchor_when_agent_alive() -> None:
+    """When the agent is WORKING (not OFFLINE/ERRORED) and the window is alive,
+    the dead_since anchor must be cleared — the window was revived from a vanish.
+    """
+    import time
+
+    class _MockWindow:
+        def __init__(self, name: str) -> None:
+            self.window_name = name
+
+    state = SidebarState(
+        active_windows={"app:abc": "app"},
+        agent_statuses={"app:abc": AgentStatus.WORKING},
+        dead_since={"app:abc": time.monotonic() - 5},
+    )
+
+    class _MockTmuxSession:
+        @property
+        def windows(self):
+            return [_MockWindow("app:abc")]
+
+    _prune_dead_windows(state, _MockTmuxSession())
+
+    # Agent is healthy and window is back — anchor should be cleared (proper revive path).
+    assert "app:abc" not in state.dead_since
+
+
 # ---------------------------------------------------------------------------
 # Rename mode (RENAME_INPUT)
 # ---------------------------------------------------------------------------
@@ -2219,6 +2302,33 @@ class TestPruneDeadAgentsMulti:
         killed_windows = [w for w in tmux.windows if w.killed]
         assert len(killed_windows) == 1
         assert killed_windows[0].window_name == "app:kill"
+
+
+class TestPruneDeadWindowsMulti:
+    """Tests for _prune_dead_windows_multi: multi-mode window-vanish pruning."""
+
+    def test_multi_preserves_offline_agent_anchor(self) -> None:
+        """Regression for bug #28 (multi-mode): when the tmux window is alive but the
+        agent is OFFLINE, _prune_dead_windows_multi MUST NOT clobber the dead_since
+        anchor set by _prune_dead_agents_multi.
+        """
+        import time
+        from hq.sidebar import _prune_dead_windows_multi
+
+        prof = _make_profile(name="PROF1")
+        anchor_ts = time.monotonic() - 5
+        state = SidebarState(
+            active_windows={"PROF1/app:abc": "app"},
+            agent_statuses={"PROF1/app:abc": AgentStatus.OFFLINE},
+            dead_since={"PROF1/app:abc": anchor_ts},
+        )
+        tmux = _MockTmuxSessionForPrune(["app:abc"])  # bare name alive in tmux
+
+        _prune_dead_windows_multi(state, prof, tmux)
+
+        # Agent-death anchor must survive across prune_dead_windows_multi calls.
+        assert "PROF1/app:abc" in state.dead_since, "anchor wiped in multi-mode (bug #28)"
+        assert state.dead_since["PROF1/app:abc"] == anchor_ts
 
 
 def test_active_windows_prefix_no_collision() -> None:

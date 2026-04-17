@@ -1,0 +1,444 @@
+next_id: 29
+next_batch: 19
+issues:
+  - id: 1
+    title: "Hierarchical keyboard navigation with left/right and up/down"
+    description: "Change navigation so up/down moves within the current section (e.g. only through projects when in projects view) and left/right moves between hierarchy levels (right into sessions, left back to projects, left again to profiles). Left/right = hierarchy traversal, up/down = list traversal within current level. Enhancement: when navigating sessions with up/down, crossing project boundaries should work — pressing up on the first session of a project should jump to the last session of the project above, skipping the project header. Sessions flow continuously across projects."
+    type: feature
+    size: medium
+    area: sidebar
+    status: completed
+    batch: 1
+    created: "2026-04-08"
+    completed: "2026-04-08"
+    history:
+      - "2026-04-08: Created"
+      - "2026-04-08: Started by /hq-fix"
+      - "2026-04-08: Reset to pending — agent interrupted"
+      - "2026-04-08: Started by /hq-fix"
+      - "2026-04-08: Completed by /hq-fix"
+      - "2026-04-08: Reopened — up/down on sessions should cross project boundaries seamlessly"
+      - "2026-04-08: Started by /hq-fix (batch #1)"
+      - "2026-04-08: Completed by /hq-fix (batch #1)"
+  - id: 2
+    title: "Redesign help section in lower left panel"
+    description: "The lower part of the left panel has help text that is unreadable and poorly designed. There is plenty of space available — create a better, more readable help layout. Update: change 'n' to mean AI-generated name, 'r' for manual rename. Add more spacing so 'navigate' text doesn't collide with 'Enter' row. Better visual separation overall. Also include all new shortcuts in the help: left/right hierarchy navigation, reorder keys, etc. Help must show arrow keys for navigation and level switching (up/down to navigate, left/right to change hierarchy level)."
+    type: bug
+    size: small
+    area: sidebar
+    status: completed
+    batch: 5
+    created: "2026-04-08"
+    completed: "2026-04-08"
+    history:
+      - "2026-04-08: Created"
+      - "2026-04-08: Started by /hq-fix"
+      - "2026-04-08: Completed by /hq-fix"
+      - "2026-04-08: Reopened — fix shortcut labels (n=AI name, r=rename), add spacing, improve layout"
+      - "2026-04-08: Started by /hq-fix (batch #1)"
+      - "2026-04-08: Completed by /hq-fix (batch #1)"
+      - "2026-04-08: Reopened — help missing arrow key bindings for navigation and hierarchy level switching"
+      - "2026-04-08: Started by /hq-fix (batch #5)"
+      - "2026-04-08: Completed by /hq-fix (batch #5)"
+  - id: 3
+    title: "Remove status icons from project level"
+    description: "Remove status icons next to project names in the sidebar. Only keep status icons at the profile level — that's sufficient. Project-level status was added but looks ugly."
+    type: feature
+    size: small
+    area: sidebar
+    status: completed
+    batch: 4
+    created: "2026-04-08"
+    completed: "2026-04-08"
+    history:
+      - "2026-04-08: Created as 'Show in-progress/idle status icons at project level'"
+      - "2026-04-08: Started by /hq-fix"
+      - "2026-04-08: Completed by /hq-fix"
+      - "2026-04-08: Reopened — user wants project-level status removed, keep only profile-level"
+      - "2026-04-08: Started by /hq-fix (batch #4)"
+      - "2026-04-08: Completed by /hq-fix (batch #4)"
+  - id: 4
+    title: "Add session and Add project action buttons in sidebar"
+    description: "Add an 'Add session' button at the bottom of the sessions list (at session hierarchy level) and an 'Add project' button at the bottom of the projects list (at project hierarchy level). Each button sits at its respective hierarchy level — different intent per level."
+    type: feature
+    size: medium
+    area: sidebar
+    status: completed
+    created: "2026-04-08"
+    completed: "2026-04-08"
+    history:
+      - "2026-04-08: Created"
+      - "2026-04-08: Started by /hq-fix"
+      - "2026-04-08: Completed by /hq-fix"
+  - id: 5
+    title: "Enter key focuses tmux terminal from sidebar"
+    description: "When selecting an item in the left sidebar menu and pressing Enter, focus should move to the tmux terminal pane on the right. Does not work: pressing Enter on any session still keeps focus on the left panel. Also doesn't work when creating a new session — focus stays on sidebar instead of switching to tmux. Fixed twice already but keeps regressing. Needs research first — investigate whether iTerm2 API can reliably shift focus between split panes, or if an alternative approach is needed."
+    type: bug
+    size: medium
+    area: sidebar
+    status: completed
+    batch: 5
+    created: "2026-04-08"
+    completed: "2026-04-08"
+    history:
+      - "2026-04-08: Created"
+      - "2026-04-08: Started by /hq-fix"
+      - "2026-04-08: Completed by /hq-fix"
+      - "2026-04-08: Reopened — Enter doesn't focus tmux on session select or new session creation"
+      - "2026-04-08: Started by /hq-fix (batch #1)"
+      - "2026-04-08: Completed by /hq-fix (batch #1)"
+      - "2026-04-08: Reopened — still broken after 2 fix attempts, needs research into iTerm2 pane focus feasibility"
+      - "2026-04-08: Started by /hq-fix (batch #5)"
+      - "2026-04-08: Completed by /hq-fix (batch #5) — root cause: index-based AppleScript failed when sidebar pane had highest index due to creation order"
+      - "2026-04-08: Started by /hq-fix (batch #5)"
+  - id: 6
+    title: "Rename input should show empty field for new name"
+    description: "When pressing R to rename a session, the input field should be empty so the user can type a fresh name. Do not pre-fill with the old name — just give a blank input field."
+    type: feature
+    size: small
+    area: sidebar
+    status: completed
+    batch: 1
+    created: "2026-04-08"
+    completed: "2026-04-08"
+    history:
+      - "2026-04-08: Created"
+      - "2026-04-08: Started by /hq-fix"
+      - "2026-04-08: Completed by /hq-fix"
+      - "2026-04-08: Reopened — original spec was wrong, user wants empty input not pre-filled"
+      - "2026-04-08: Started by /hq-fix (batch #1)"
+      - "2026-04-08: Completed by /hq-fix (batch #1)"
+  - id: 7
+    title: "Reorder profiles, projects, and sessions via keyboard"
+    description: "Allow reordering at all hierarchy levels in the sidebar: move profiles up/down in the all-profiles view, move projects up/down within their profile, and move sessions up/down within their project. Changes should persist to config."
+    type: feature
+    size: medium
+    area: sidebar
+    status: completed
+    created: "2026-04-08"
+    completed: "2026-04-08"
+    history:
+      - "2026-04-08: Created"
+      - "2026-04-08: Updated — also reorder profiles in all-profiles view"
+      - "2026-04-08: Started by /hq-fix"
+      - "2026-04-08: Completed by /hq-fix"
+  - id: 8
+    title: "Marquee scrolling for long names in sidebar"
+    description: "Truncate profile, project, and session names to 35 characters in the sidebar display. When a name is longer, show a marquee/ticker effect — the text scrolls horizontally from start to end and repeats, like an electric sign. Names can be any length internally, this is display-only truncation. Bug: scrolling doesn't work at all currently — names are truncated but no marquee animation happens. Fix the scrolling and reduce the limit from 50 to 35 characters."
+    type: bug
+    size: medium
+    area: sidebar
+    status: completed
+    batch: 1
+    created: "2026-04-08"
+    completed: "2026-04-08"
+    history:
+      - "2026-04-08: Created"
+      - "2026-04-08: Started by /hq-fix"
+      - "2026-04-08: Completed by /hq-fix"
+      - "2026-04-08: Reopened — marquee scrolling not working, reduce limit from 50 to 35 chars"
+      - "2026-04-08: Started by /hq-fix (batch #1)"
+      - "2026-04-08: Completed by /hq-fix (batch #1)"
+  - id: 9
+    title: "Auto-focus newly created session"
+    description: "When creating a new session, automatically select and focus it in the sidebar so the user lands directly on the new session."
+    type: feature
+    size: small
+    area: sidebar
+    status: completed
+    batch: 1
+    created: "2026-04-08"
+    completed: "2026-04-08"
+    history:
+      - "2026-04-08: Created"
+      - "2026-04-08: Started by /hq-fix (batch #1)"
+      - "2026-04-08: Completed by /hq-fix (batch #1)"
+  - id: 10
+    title: "Grace period to resume dead sessions"
+    description: "When a session dies and is about to disappear after 30 seconds, keep it visible and clickable during that grace period. Clicking it within the 30 seconds should resume/restart the session. Bug: resuming a session during the 30-second grace period creates a new session instead of reconnecting to the closed one. Should reconnect to the existing dead session, not spawn a new one."
+    type: bug
+    size: medium
+    area: sessions
+    status: completed
+    batch: 7
+    created: "2026-04-08"
+    completed: "2026-04-09"
+    history:
+      - "2026-04-08: Created"
+      - "2026-04-08: Started by /hq-fix (batch #1)"
+      - "2026-04-08: Completed by /hq-fix (batch #1)"
+      - "2026-04-08: Reopened — resume during grace period creates new session instead of reconnecting to closed one"
+      - "2026-04-09: Started by /hq-fix (batch #7)"
+      - "2026-04-09: Completed by /hq-fix (batch #7) — uses _find_session_for_window to match Claude session ID and resume instead of creating new"
+  - id: 11
+    title: "Vim-style fast jump navigation with hint labels"
+    description: "Press F to enter fast-navigation mode. When active, a single-letter hint label appears on the right side of each session and project row in the sidebar. Pressing that letter instantly jumps to that item. Similar to vim-easymotion or vimium link hints. Labels disappear when a hint is selected or F is pressed again to cancel. Bug: hint labels can be assigned letters that conflict with existing navigation shortcuts (e.g. j, k). When pressing F then a conflicting letter like j, the keypress is handled as navigation instead of fast-jump selection. Fix: skip characters already bound to navigation shortcuts when generating hint labels. Enhancement: when fast-jump selects a session, also focus the right tmux panel so the user can start using it immediately without pressing Enter. Fast jump to a project should just navigate the sidebar, but fast jump to a session should also shift focus right. Bug: reserved key list is incomplete — Q (quit) is still offered as a hint label. The fix should skip ALL keys that have any sidebar shortcut binding, not a hardcoded subset."
+    type: bug
+    size: small
+    area: sidebar
+    status: completed
+    batch: 10
+    created: "2026-04-08"
+    completed: "2026-04-09"
+    history:
+      - "2026-04-08: Created"
+      - "2026-04-08: Started by /hq-fix (batch #1)"
+      - "2026-04-08: Completed by /hq-fix (batch #1)"
+      - "2026-04-09: Reopened — hint labels use letters that conflict with navigation shortcuts (j, k, etc.), causing fast-jump to fail when those letters are pressed"
+      - "2026-04-09: Started by /hq-fix (batch #8)"
+      - "2026-04-09: Completed by /hq-fix (batch #8) — skip reserved keys (j,k,l,h,r,n,f,d) when generating hint labels"
+      - "2026-04-09: Reopened — when fast-jumping to a session, also focus the right tmux panel automatically"
+      - "2026-04-09: Started by /hq-fix (batch #9)"
+      - "2026-04-09: Completed by /hq-fix (batch #9) — added _focus_right_pane() call after tmux window select on session fast-jump"
+      - "2026-04-09: Reopened — Q (quit) still appears as hint label. Reserved key list must include ALL shortcut bindings, not a hardcoded subset"
+      - "2026-04-09: Started by /hq-fix (batch #10)"
+      - "2026-04-09: Completed by /hq-fix (batch #10) — replaced hardcoded set with SIDEBAR_BOUND_KEYS constant including q"
+  - id: 12
+    title: "Waiting-for-user status icon doesn't clear after answering"
+    description: "The question mark icon appears correctly when an agent is waiting for user input. But after the user answers the question/prompt, the icon stays as a question mark instead of transitioning back to the green in-progress indicator. The status polling needs to detect when the waiting state ends and update the icon accordingly. Also: green active icon stopped working entirely — when Claude is actively running, the icon doesn't show green/in-progress state. May be a hooks issue or code regression."
+    type: bug
+    size: medium
+    area: status
+    status: completed
+    batch: 7
+    created: "2026-04-08"
+    completed: "2026-04-09"
+    history:
+      - "2026-04-08: Created as 'Waiting-for-user status icon for sessions'"
+      - "2026-04-08: Started by /hq-fix (batch #1)"
+      - "2026-04-08: Completed by /hq-fix (batch #1)"
+      - "2026-04-08: Reopened — question mark icon persists after user answers, doesn't transition back to in-progress"
+      - "2026-04-09: Updated — green active icon also stopped working when Claude is actively running, needs investigation of hooks and status code"
+      - "2026-04-09: Started by /hq-fix (batch #7)"
+      - "2026-04-09: Completed by /hq-fix (batch #7) — root cause: status-hook.sh not registered in Claude Code settings. Added ensure_status_hooks() to auto-install on sidebar startup. PostToolUse hook clears waiting state."
+  - id: 13
+    title: "Delete session from sidebar (kill agent + tmux + remove)"
+    description: "Add ability to delete a session while navigating the sidebar. Deleting a session should: 1) kill the running agent process, 2) close the tmux terminal/pane, 3) remove the session from the sidebar list. All three steps must happen. Show a confirmation prompt before deleting."
+    type: feature
+    size: medium
+    area: sidebar
+    status: completed
+    batch: 1
+    created: "2026-04-08"
+    completed: "2026-04-08"
+    history:
+      - "2026-04-08: Created"
+      - "2026-04-08: Updated — must include confirmation prompt"
+      - "2026-04-08: Started by /hq-fix (batch #1)"
+      - "2026-04-08: Completed by /hq-fix (batch #1)"
+  - id: 14
+    title: "Delete project from sidebar with safety checks"
+    description: "Add ability to delete a project when navigated to it in the sidebar. Must show a confirmation prompt. If the project has running agent sessions, block deletion — user must stop/delete those sessions first before the project can be removed. Remove the project and its sessions from the config once confirmed."
+    type: feature
+    size: medium
+    area: sidebar
+    status: completed
+    batch: 1
+    created: "2026-04-08"
+    completed: "2026-04-08"
+    history:
+      - "2026-04-08: Created"
+      - "2026-04-08: Updated — confirmation required, block if agents still running"
+      - "2026-04-08: Started by /hq-fix (batch #1)"
+      - "2026-04-08: Completed by /hq-fix (batch #1)"
+  - id: 15
+    title: "Cursor position resets to top after actions like escape"
+    description: "When performing an action (e.g. creating a session from a bottom project, then pressing escape), the selection indicator jumps back to the top of the list instead of staying on the item where the action was initiated. The cursor/selection position should be persistent — it should remain on the same item after actions, escape, or when the menu resizes."
+    type: bug
+    size: small
+    area: sidebar
+    status: completed
+    batch: 1
+    created: "2026-04-08"
+    completed: "2026-04-08"
+    history:
+      - "2026-04-08: Created"
+      - "2026-04-08: Started by /hq-fix (batch #1)"
+      - "2026-04-08: Completed by /hq-fix (batch #1)"
+  - id: 16
+    title: "Distinguish active tmux session from sidebar cursor"
+    description: "The sidebar cursor (up/down navigation highlight) and the actually active tmux session on the right panel are two different things, but there's no visual distinction. Add a separate indicator showing which session is currently displayed in the right tmux panel, independent of the sidebar navigation cursor."
+    type: feature
+    size: small
+    area: sidebar
+    status: completed
+    batch: 1
+    created: "2026-04-08"
+    completed: "2026-04-08"
+    history:
+      - "2026-04-08: Created"
+      - "2026-04-08: Started by /hq-fix (batch #1)"
+      - "2026-04-08: Completed by /hq-fix (batch #1)"
+  - id: 17
+    title: "New sessions show green (active) icon instead of idle"
+    description: "Newly created sessions incorrectly display a green active/in-progress status icon even though nothing is running yet. They should show the idle icon instead."
+    type: bug
+    size: small
+    area: status
+    status: completed
+    batch: 2
+    created: "2026-04-08"
+    completed: "2026-04-08"
+    history:
+      - "2026-04-08: Created"
+      - "2026-04-08: Started by /hq-fix (batch #2)"
+      - "2026-04-08: Completed by /hq-fix (batch #2)"
+  - id: 18
+    title: "Manual session names don't persist across restarts"
+    description: "When a session is manually renamed (via R) or given an AI name (via N), the name reverts to the 'last message' text after restarting HQ. Manual and AI-assigned names should be permanent — stored in config and never overwritten by last-message polling. Session display priority should be: manual name > AI name > tmux ID. Last message should never replace a user-set name. Still broken after batch #3 fix — names revert on restart. Hypothesis: the Claude session ID stays the same but the tmux session/pane ID changes on restart, so the name lookup by tmux ID fails. Needs deep code review of how session identity is tracked across restarts and how names are keyed. STILL BROKEN after batch #6 fix — 6th attempt. Named sessions (reporter, fixer) reverted to hq:hash format. Needs /gsd-debug level investigation — the quick fix approach keeps failing. 7th regression: sessions that were named via R reverted back to hq:hash format (e.g. hq:5166b8). Previous fix (batch #9) addressed prune functions wiping labels on quit, but names still don't survive. Needs deep systematic investigation — all prior quick fixes have failed."
+    type: bug
+    size: large
+    area: naming
+    status: completed
+    batch: 16
+    created: "2026-04-08"
+    completed: "2026-04-12"
+    history:
+      - "2026-04-08: Created"
+      - "2026-04-08: Started by /hq-fix (batch #3)"
+      - "2026-04-08: Completed by /hq-fix (batch #3)"
+      - "2026-04-08: Reopened — still broken, names revert on restart. Suspect tmux session ID changes while Claude session ID stays the same, breaking name lookup"
+      - "2026-04-08: Started by /hq-fix (batch #6)"
+      - "2026-04-08: Completed by /hq-fix (batch #6) — root cause: startup only loaded labels for active_windows, dropping manual labels when rebuild was incomplete"
+      - "2026-04-09: Reopened (6th time) — names still reverting. Needs /gsd-debug deep investigation, not another quick fix"
+      - "2026-04-09: Started by /gsd-debug (batch #9)"
+      - "2026-04-09: Completed by /gsd-debug (batch #9) — root cause: all 4 prune functions removed manual labels on window/agent death, wiping session_labels.json on quit"
+      - "2026-04-12: Reopened (7th time) — names still reverting to hq:hash format. Upgraded to large. Needs deep systematic investigation"
+      - "2026-04-12: Started by /hq-fix (batch #16)"
+      - "2026-04-12: Completed by /hq-fix (batch #16) — root cause: concurrent sidebar processes sharing one labels file. Fix: per-profile label files (session_labels_{PROFILE}.json). Also fixed single-mode N key handler discarding manual_labels."
+  - id: 19
+    title: "Home screen in right pane when no session is active"
+    description: "When no session is selected or all sessions are closed, show a styled home screen in the right tmux pane instead of a bare terminal. Could display project stats, recent sessions, quick actions, or branding. Implementation: run a lightweight Rich-based script in a dedicated tmux window, switch to it when no session is active, kill it when a session is selected. On quit, normal terminal resumes as expected."
+    type: feature
+    size: large
+    area: sidebar
+    status: wont-fix
+    created: "2026-04-08"
+    completed: null
+    history:
+      - "2026-04-08: Created"
+      - "2026-04-09: Closed as wont-fix — not necessary"
+  - id: 20
+    title: "Support Codex agent sessions alongside Claude Code"
+    description: "Add support for launching and managing OpenAI Codex sessions in addition to Claude Code. HQ should be able to create Codex sessions in tmux, track their status, and manage them the same way as Claude Code sessions. Requires agent type selection in config and session creation."
+    type: feature
+    size: large
+    area: agents
+    status: completed
+    batch: 10
+    created: "2026-04-09"
+    completed: "2026-04-09"
+    history:
+      - "2026-04-09: Created"
+      - "2026-04-09: Completed by /gsd-quick (batch #10) — agent-agnostic process detection, dynamic PROJECT_MENU with per-agent launch"
+  - id: 21
+    title: "Remove last-message text as session display name"
+    description: "Sessions should never show the agent's last message as the display name. Current display priority should be: manual rename (R) > AI name (N) > default tmux ID (e.g. hq:06001a). The last-message polling feature that sets session names to truncated agent output must be removed entirely. It's noisy and confusing — sessions like 'NAL: No, I understand that I have a' or 'sistant: Yes, sorry, I moved it to' are unreadable."
+    type: bug
+    size: medium
+    area: naming
+    status: completed
+    batch: 9
+    created: "2026-04-09"
+    completed: "2026-04-09"
+    history:
+      - "2026-04-09: Created"
+      - "2026-04-09: Started by /gsd-debug (batch #9)"
+      - "2026-04-09: Completed by /gsd-debug (batch #9) — removed get_session_topic(), _resolve_session_labels(), and all polling code"
+  - id: 22
+    title: "Add session button should offer Codex as an option"
+    description: "The [+] Add session button at the bottom of the sessions list only creates Claude Code sessions. Now that Codex is supported (#20), the Add session action should present a choice of agent type (Claude Code or Codex) before creating the session."
+    type: bug
+    size: small
+    area: sidebar
+    status: completed
+    batch: 11
+    created: "2026-04-09"
+    completed: "2026-04-09"
+    history:
+      - "2026-04-09: Created"
+      - "2026-04-09: Started by /hq-fix (batch #11)"
+      - "2026-04-09: Completed by /hq-fix (batch #11) — [+] Add session now opens PROJECT_MENU for agent selection"
+  - id: 23
+    title: "Static Codex icon for sessions and profile summary"
+    description: "Codex has no hooks/webhooks, so status polling won't work for it. Add a distinct static icon for Codex sessions — displayed both at the session level in the sidebar and in the profile-level summary count. The icon should be visually different from Claude Code status icons (working/idle/waiting/etc.) to make it clear this is a Codex session with no live status tracking. The icon stays the same at all times since we can't detect Codex state."
+    type: feature
+    size: small
+    area: status
+    status: completed
+    batch: 12
+    created: "2026-04-09"
+    completed: "2026-04-09"
+    history:
+      - "2026-04-09: Created"
+      - "2026-04-09: Started by /hq-fix (batch #12)"
+      - "2026-04-09: Completed by /hq-fix (batch #12) — magenta diamond ◆ badge for Codex sessions, auto-detected on rebuild"
+  - id: 24
+    title: "Global shortcut to fast-jump sessions from right panel"
+    description: "Add a global keyboard shortcut (e.g. Ctrl+F) that works while focused on the right tmux panel (writing to Claude/Codex). When pressed, it should show fast-jump hint labels on sessions in the left sidebar — then pressing Ctrl+<hint letter> switches to that session without leaving the right panel focus. Ideal UX: stay focused on the right panel the entire time, but see hints overlaid on the sidebar and use Ctrl+letter combos to switch sessions instantly. Fallback UX: Ctrl+F takes focus to the left panel and shows hints like pressing F normally, then after selecting a session, focus returns to the right panel. Needs research first — investigate how to intercept global key combos from tmux, whether tmux send-keys or hooks can relay keypresses to the sidebar process, and what's feasible with iTerm2 key mappings."
+    type: feature
+    size: large
+    area: sidebar
+    status: completed
+    batch: 14
+    created: "2026-04-09"
+    completed: "2026-04-09"
+    history:
+      - "2026-04-09: Created"
+      - "2026-04-09: Started by /hq-fix (batch #14)"
+      - "2026-04-09: Completed by /hq-fix (batch #14) — FIFO-based cross-pane signaling with tmux Ctrl+F binding scoped to hq-* sessions"
+  - id: 25
+    title: "Sidebar CPU usage too high — unconditional 10Hz re-render"
+    description: "Each sidebar process consumes 22-45% CPU (67% combined for two instances). Root cause: main loop runs select() with 100ms timeout and unconditionally calls render_sidebar() + live.update() every iteration — 10 full re-renders per second even when nothing changed. Marquee tick also advances every 100ms which is too fast. Fix: add dirty-flag so re-render only happens on key press, poll update, or meaningful marquee change. Reduce refresh_per_second and increase idle KEY_TIMEOUT."
+    type: bug
+    size: medium
+    area: sidebar
+    status: completed
+    batch: 13
+    created: "2026-04-09"
+    completed: "2026-04-09"
+    history:
+      - "2026-04-09: Created"
+      - "2026-04-09: Started by /hq-fix (batch #13)"
+      - "2026-04-09: Completed by /hq-fix (batch #13) — dirty-flag gated rendering, KEY_TIMEOUT 100ms→250ms, marquee 1 tick/sec"
+  - id: 26
+    title: "Quick-switch to previous session shortcut (Alt-Tab style)"
+    description: "Add a keyboard shortcut that instantly jumps back to the previously active session and focuses the right tmux panel. Like Alt+Tab / Ctrl+Tab on desktop but for HQ sessions. Should track which session was active before the current one and toggle between them. Pressing the shortcut repeatedly alternates between the two most recent sessions."
+    type: feature
+    size: small
+    area: sidebar
+    status: completed
+    batch: 15
+    created: "2026-04-12"
+    completed: "2026-04-12"
+    history:
+      - "2026-04-12: Created"
+      - "2026-04-12: Started by /hq-fix (batch #15)"
+      - "2026-04-12: Completed by /hq-fix (batch #15) — Tab key toggles between two most recent sessions with sidebar navigation and right-pane focus"
+  - id: 27
+    title: "Tab and Ctrl+F broken with multiple HQ profiles open"
+    description: "Tab (quick-switch, #26) and Ctrl+F (global fast-jump, #24) only work in one HQ instance when two profiles are running simultaneously. The other instance doesn't respond to these shortcuts. Root cause likely: tmux key bindings are global per tmux server — the second sidebar's _register_tmux_fastjump overwrites the first's FIFO path in the Ctrl+F binding, and the Tab binding may have the same issue. Each profile runs its own tmux session (hq-PERSONAL, hq-WORK) but tmux root key bindings are server-wide, so the last registered binding wins. Needs per-session binding scoping or a different signaling approach."
+    type: bug
+    size: medium
+    area: sidebar
+    status: completed
+    batch: 17
+    created: "2026-04-16"
+    completed: "2026-04-16"
+    history:
+      - "2026-04-16: Created"
+      - "2026-04-16: Completed — per-profile FIFOs keyed by name, dynamic tmux binding resolves correct FIFO via #{session_name} at trigger time"
+  - id: 28
+    title: "Dead sessions stuck in grace period, never get removed"
+    description: "Opened a profile and saw about nine dead sessions all stuck showing the same countdown (28s, 29s). The timer does not tick down and the sessions are never removed from the sidebar. Expected: grace-period countdown should decrement each second and the session should be pruned once it hits zero. Multiple dead sessions accumulating across projects (PROD, gladly-fgt, sql, gooddata, demoadventures-examples, salesloft-groupon)."
+    type: bug
+    size: medium
+    area: sessions
+    status: completed
+    batch: 18
+    created: "2026-04-17"
+    completed: "2026-04-17"
+    history:
+      - "2026-04-17: Created"
+      - "2026-04-17: Started by /hq-fix (batch #18)"
+      - "2026-04-17: Completed by /hq-fix (batch #18) — _prune_dead_windows was clobbering dead_since every poll, resetting the agent-dead countdown"

@@ -2287,9 +2287,15 @@ def _prune_dead_windows(
             if wname not in state.dead_since:
                 state.dead_since[wname] = now
         else:
-            # Window came back to life — clear dead tracking
+            # Window is alive in tmux. Only clear the dead_since anchor if it was
+            # set because the tmux window vanished — NOT if it was set by
+            # _prune_dead_agents because the agent itself died (OFFLINE/ERRORED).
+            # Clearing an agent-death anchor here would reset the grace countdown
+            # every poll cycle (bug #28: "28s stuck, never removed").
             if wname in state.dead_since:
-                del state.dead_since[wname]
+                agent_status = state.agent_statuses.get(wname)
+                if agent_status not in (AgentStatus.OFFLINE, AgentStatus.ERRORED):
+                    del state.dead_since[wname]
 
     # Remove windows whose grace period has expired
     expired = [
@@ -2790,8 +2796,15 @@ def _prune_dead_windows_multi(
             if wkey not in state.dead_since:
                 state.dead_since[wkey] = now
         else:
+            # Window is alive in tmux. Only clear the dead_since anchor if it was
+            # set because the tmux window vanished — NOT if it was set by
+            # _prune_dead_agents_multi because the agent itself died (OFFLINE/ERRORED).
+            # Clearing an agent-death anchor here would reset the grace countdown
+            # every poll cycle (bug #28: "28s stuck, never removed").
             if wkey in state.dead_since:
-                del state.dead_since[wkey]
+                agent_status = state.agent_statuses.get(wkey)
+                if agent_status not in (AgentStatus.OFFLINE, AgentStatus.ERRORED):
+                    del state.dead_since[wkey]
 
     # Remove windows whose grace period has expired
     expired = [
