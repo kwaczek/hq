@@ -1110,17 +1110,16 @@ def _register_tmux_bindings(tmux_session_name: str) -> None:
     profiles run concurrently each one would overwrite the other's FIFO path.
 
     Fix: the binding itself dynamically resolves the FIFO path from the current
-    tmux session name at trigger time.  ``#{session_name}`` is expanded by tmux
-    to e.g. ``hq-PERSONAL``, and the shell strips the ``hq-`` prefix to get the
-    profile name, then writes to ``/tmp/hq-fastjump-{PROFILE}.fifo``.
+    tmux session name at trigger time via tmux's own format expansion —
+    ``#{s/^hq-//:session_name}`` strips the ``hq-`` prefix from the session
+    name, producing ``/tmp/hq-fastjump-{PROFILE}.fifo``.  Using tmux's format
+    substitution (not shell ``$(...)``) avoids nested single-quote parsing
+    errors that previously broke both bindings with ``syntax error``.
     Non-HQ sessions fall through via ``send-keys``.
     """
     fifo_dir = str(_FIFO_DIR)
-    # Shell snippet that extracts profile name from tmux session and writes to
-    # the correct per-profile FIFO.  Runs inside run-shell so #{session_name}
-    # is expanded by tmux before the shell sees it.
-    _write_f = f"echo f > {fifo_dir}/hq-fastjump-$(echo '#{{session_name}}' | sed 's/^hq-//').fifo"
-    _write_qs = f"echo ] > {fifo_dir}/hq-fastjump-$(echo '#{{session_name}}' | sed 's/^hq-//').fifo"
+    _write_f = f"echo f > {fifo_dir}/hq-fastjump-#{{s/^hq-//:session_name}}.fifo"
+    _write_qs = f"echo ] > {fifo_dir}/hq-fastjump-#{{s/^hq-//:session_name}}.fifo"
     _is_hq = "tmux display-message -p '#{session_name}' | grep -q '^hq-'"
 
     for key, write_cmd, passthrough in [

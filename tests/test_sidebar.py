@@ -4086,3 +4086,53 @@ class TestMultiProfileFifoIsolation:
         finally:
             _cleanup_fastjump_fifo(fd_a, "ISOL_A")
             _cleanup_fastjump_fifo(fd_b, "ISOL_B")
+
+
+class TestTmuxBindingsNoSyntaxError:
+    """Issue #29: the Ctrl+]/Ctrl+F run-shell command must parse cleanly.
+
+    An earlier version used ``$(echo '#{session_name}' | sed ...)``, producing
+    nested single quotes that tmux's command parser rejected with
+    ``syntax error``, breaking both global bindings.  The fix uses tmux's
+    native ``#{s/^hq-//:session_name}`` format substitution.
+    """
+
+    def test_register_bindings_uses_tmux_format_not_shell_subst(self) -> None:
+        import subprocess as _sp
+        from unittest.mock import patch
+
+        from hq.sidebar import _register_tmux_bindings
+
+        with patch.object(_sp, "run") as mock_run:
+            _register_tmux_bindings("hq-TEST")
+
+        assert mock_run.call_count == 2  # C-f and C-]
+        for call in mock_run.call_args_list:
+            args = call[0][0]
+            run_shell_arg = args[6]  # [tmux, bind-key, -n, KEY, if-shell, COND, ACTION, FALLBACK]
+            assert "#{s/^hq-//:session_name}" in run_shell_arg
+            assert "$(echo" not in run_shell_arg  # no shell command substitution
+
+    def test_registered_binding_parses_without_syntax_error(self) -> None:
+        """Actually register the binding via tmux and confirm it's accepted."""
+        import shutil
+        import subprocess as _sp
+
+        if shutil.which("tmux") is None:
+            import pytest
+            pytest.skip("tmux not available")
+
+        from hq.sidebar import _register_tmux_bindings
+
+        try:
+            _register_tmux_bindings("hq-TEST")
+            for key in ("C-f", "C-]"):
+                result = _sp.run(
+                    ["tmux", "list-keys", "-T", "root"],
+                    capture_output=True, text=True, timeout=2,
+                )
+                assert f"C-{key[-1]}" in result.stdout or f" {key} " in result.stdout
+        finally:
+            for key in ("C-f", "C-]"):
+                _sp.run(["tmux", "unbind-key", "-n", key],
+                        stdout=_sp.DEVNULL, stderr=_sp.DEVNULL, timeout=2)
