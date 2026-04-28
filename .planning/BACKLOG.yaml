@@ -1,5 +1,5 @@
-next_id: 29
-next_batch: 19
+next_id: 30
+next_batch: 20
 issues:
   - id: 1
     title: "Hierarchical keyboard navigation with left/right and up/down"
@@ -442,3 +442,17 @@ issues:
       - "2026-04-17: Created"
       - "2026-04-17: Started by /hq-fix (batch #18)"
       - "2026-04-17: Completed by /hq-fix (batch #18) — _prune_dead_windows was clobbering dead_since every poll, resetting the agent-dead countdown"
+  - id: 29
+    title: "Ctrl+] triggers syntax error"
+    description: "Pressing Ctrl+] (the quick-switch from right tmux panel shortcut from #26) produces a syntax error instead of switching sessions. Likely a shell/tmux command issue in the binding."
+    type: bug
+    size: small
+    area: sidebar
+    status: completed
+    batch: 19
+    created: "2026-04-17"
+    completed: "2026-04-17"
+    history:
+      - "2026-04-17: Created"
+      - "2026-04-17: Started by /hq-fix (batch #19)"
+      - "2026-04-17: Completed by /hq-fix (batch #19) — nested single quotes in run-shell broke tmux parse; switched to #{s/^hq-//:session_name} format substitution"
