@@ -1,3 +1,189 @@
 # HQ — Agent Session Headquarters
 
-A Python CLI tool that turns iTerm2 into a unified command center for managing AI coding agent sessions.
+A Python CLI that turns iTerm2 into a unified command center for AI coding agent sessions (Claude Code, Codex). One window splits into a live sidebar on the left and a tmux-managed agent panel on the right — you pick a session in the sidebar, the right pane switches instantly.
+
+```
+┌────────────────────────────┬─────────────────────────────────────┐
+│ HQ - PERSONAL              │                                     │
+│                            │                                     │
+│ ● hq                       │                                     │
+│   ▸ working  · sidebar fix │       claude / codex runs here      │
+│   ▸ idle     · tests       │       (tmux session per profile)    │
+│ ● dotfiles                 │                                     │
+│   ▸ waiting  · zsh tweaks  │                                     │
+│ ● observability            │                                     │
+└────────────────────────────┴─────────────────────────────────────┘
+```
+
+**Why:** one command gets you from terminal to working with an agent in any project — and you never lose track of what's running where.
+
+---
+
+## Requirements
+
+- macOS (iTerm2 is macOS-only)
+- [iTerm2](https://iterm2.com/) with **Python API enabled** (Settings → General → Magic → Enable Python API)
+- [tmux](https://github.com/tmux/tmux) (`brew install tmux`)
+- Python ≥ 3.10
+- [uv](https://docs.astral.sh/uv/) for installation
+
+## Install
+
+```bash
+git clone https://github.com/kwaczek/hq.git
+cd hq
+uv sync
+```
+
+This installs the `hq` command into the project's virtualenv. Either activate it (`source .venv/bin/activate`) or invoke via `uv run hq …`.
+
+Verify your environment:
+
+```bash
+hq doctor
+```
+
+Expected output: green checks for iTerm2 running, iTerm2 Python API reachable, tmux installed, and Python dependencies present. Fix anything red before launching.
+
+## Quick start
+
+```bash
+# 1. Create a profile (a named workspace pointing at a folder, with a color)
+hq profile add personal --root ~/Workspace/PERSONAL --color cyan
+
+# 2. Register projects under that profile (paths are relative to the profile root)
+hq project add personal hq
+hq project add personal dotfiles
+
+# 3. Launch — opens an iTerm2 window with the sidebar + tmux pane
+hq personal
+```
+
+Bare `hq` (no profile name) shows an interactive picker. With 2+ profiles, picker option `0` opens **all profiles in one window**.
+
+## CLI reference
+
+```
+hq                          Interactive profile picker
+hq <PROFILE>                Launch (or focus existing window for) a profile
+hq doctor                   Verify iTerm2, tmux, API, and dependencies
+hq stop <PROFILE>           Terminate all agents in a profile and kill its tmux session
+hq inspect <project>        Show effective Claude config for a project: CLAUDE.md
+                            chain, loaded skills, hooks, MCP servers
+hq --version                Print version
+```
+
+### Profiles
+
+```
+hq profile add  <NAME> --root <path> --color <color>
+hq profile list
+hq profile edit <NAME> [--root <path>] [--color <color>]
+hq profile rm   <NAME>
+```
+
+Profile names are stored uppercase. Colors must come from the preset palette: `blue`, `green`, `cyan`, `magenta`, `yellow`, `red`, `orange`, `white`. The color is applied to the iTerm2 window/tab tint.
+
+### Projects
+
+```
+hq project add  <PROFILE> <project-name>     # name is relative to profile root
+hq project list <PROFILE>
+hq project rm   <PROFILE> <project-name>     # config only — folder is not deleted
+```
+
+Projects must live under the profile's root. The path you pass is resolved relative to the root, and symlinks are checked so you can't escape the tree.
+
+## The sidebar (left pane)
+
+The sidebar is a Rich TUI that shows projects and their live agent sessions for the active profile (or for all profiles in multi-mode). Status badges reflect what each agent is doing (working / idle / waiting / errored). Dead sessions are auto-pruned after a 30-second grace period.
+
+### Keybindings
+
+| Key       | Action                                                    |
+|-----------|-----------------------------------------------------------|
+| `j` / `↓` | Move down                                                 |
+| `k` / `↑` | Move up                                                   |
+| `l` / `→` | Drill into project / session menu                         |
+| `h` / `←` | Back out one level                                        |
+| `Enter`   | Switch right pane to selected session / start new session |
+| `J` / `K` | Reorder selected project                                  |
+| `r`       | Rename selected session or project                        |
+| `n`       | Auto-name session via background Claude                   |
+| `f`       | Fast-jump: shows letter hints, press one to jump          |
+| `d`       | Delete selected session or project                        |
+| `]`       | Quick-switch back to previously active session            |
+| `q`       | Quit sidebar (does **not** kill agents)                   |
+
+To stop the agents and tear down the tmux session, run `hq stop <PROFILE>` from any terminal.
+
+## The right pane (agent sessions)
+
+Each profile gets a dedicated tmux session named `hq-<PROFILE>`. New agent sessions become windows inside that tmux session, so:
+
+- Closing the iTerm2 window keeps agents running — relaunch with `hq <PROFILE>` to reattach.
+- `hq stop <PROFILE>` walks the process tree, terminates every agent (and its children), and kills the tmux session.
+- Only one HQ window per profile exists at a time; relaunching focuses the existing window instead of opening a duplicate.
+
+Out of the box the configured agents are `claude` and `codex` — whichever CLIs are on your `PATH`. Resume support reads `~/.claude/projects/*.jsonl` and passes `--resume <session_id>` to Claude.
+
+## Configuration
+
+Config lives at `~/.config/hq/config.yaml` (XDG-compliant) and is created on first run. Comments are preserved across edits (ruamel.yaml round-trip), so you can hand-edit freely.
+
+```yaml
+schema_version: 1
+profiles:
+  - name: PERSONAL
+    root: /Users/you/Workspace/PERSONAL
+    color: cyan
+    projects:
+      - { name: hq, path: hq }
+      - { name: dotfiles, path: dotfiles }
+agents:
+  - { name: claude, command: claude }
+  - { name: codex,  command: codex }
+```
+
+`agents[*].command` supports `{project_path}` and `{session_id}` placeholders if you need a custom invocation.
+
+## How it works
+
+- **iTerm2 Python API** drives window/pane creation and tab coloring (`iterm2` package, async).
+- **tmux** keeps agent processes alive across iTerm2 restarts (`libtmux`).
+- **psutil** walks the process tree on `hq stop` so no agents are orphaned.
+- **Claude Code hooks** write status to `~/.claude/projects/`; HQ polls those JSONL files to drive the live status badges.
+- Single-instance is enforced via a PID file plus an iTerm2 window variable (`user.hq_profile`); a stale PID falls through to a clean relaunch.
+
+## Development
+
+```bash
+uv sync                  # install dev deps too
+uv run pytest            # run the test suite
+uv run ruff check .      # lint
+uv run ruff format .     # format
+```
+
+Project layout:
+
+```
+src/hq/
+  cli.py            # Typer entry point + top-level commands
+  profile_cli.py    # `hq profile …`
+  project_cli.py    # `hq project …`
+  launcher.py       # iTerm2 window creation, tmux wiring, single-instance logic
+  sidebar.py        # Rich TUI sidebar + state machine + key handling
+  sessions.py       # Reads ~/.claude/projects JSONL files for resume + status
+  status.py         # AgentStatus poller (working/idle/waiting/errored)
+  agents.py         # Agent command construction with placeholder substitution
+  inspector.py      # `hq inspect` — effective Claude config discovery
+  doctor.py         # `hq doctor` checks
+  config.py         # YAML load/save (comment-preserving)
+  models.py         # Pydantic schemas
+  state.py          # PID-file single-instance gate
+  naming.py         # Background-Claude session auto-naming
+```
+
+## License
+
+No license has been added yet — treat as all-rights-reserved until one is. Open an issue if you'd like to use or contribute.
