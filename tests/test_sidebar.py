@@ -2006,14 +2006,23 @@ def test_multi_mode_no_cross_profile_footer() -> None:
 
 
 class _MockWindowObj:
-    """Minimal mock for a tmux window object with kill_window()."""
+    """Minimal mock for a tmux window object mirroring libtmux >=0.30."""
 
     def __init__(self, name: str) -> None:
         self.window_name = name
         self.killed = False
 
-    def kill_window(self) -> None:
+    def kill(self) -> None:
         self.killed = True
+
+    def kill_window(self) -> None:
+        from libtmux.exc import DeprecatedError
+
+        raise DeprecatedError(
+            deprecated="Window.kill_window()",
+            replacement="Window.kill()",
+            version="0.30.0",
+        )
 
 
 class _MockWindowList(list):

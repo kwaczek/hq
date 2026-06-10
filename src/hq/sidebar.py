@@ -2344,7 +2344,7 @@ def _prune_dead_agents(
         try:
             matches = tmux_session.windows.filter(window_name=window_name)  # type: ignore[attr-defined]
             if matches:
-                matches[0].kill_window()
+                matches[0].kill()
         except Exception:
             pass
         # Clean up all state dicts
@@ -2389,7 +2389,7 @@ def _prune_dead_agents_multi(
         try:
             matches = tmux_session.windows.filter(window_name=bare_name)  # type: ignore[attr-defined]
             if matches:
-                matches[0].kill_window()
+                matches[0].kill()
         except Exception:
             pass
         state.active_windows.pop(wkey, None)
