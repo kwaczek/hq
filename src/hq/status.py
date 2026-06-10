@@ -17,7 +17,7 @@ import psutil
 
 class AgentStatus(Enum):
     WORKING = "working"   # last event == "UserPromptSubmit"
-    WAITING = "waiting"   # last event == "PermissionRequest" (agent needs user input)
+    WAITING = "waiting"   # last event == "Notification" (Claude Code's permission/idle prompt)
     IDLE = "idle"         # last event == "Stop"
     OFFLINE = "offline"   # last event == "SessionEnd"
     ERRORED = "errored"   # PID not running AND event != "SessionEnd"
@@ -50,7 +50,8 @@ CODEX_BADGE: str = "[magenta]◆[/magenta]"
 _EVENT_TO_STATUS: dict[str, AgentStatus] = {
     "SessionStart":      AgentStatus.IDLE,
     "UserPromptSubmit":  AgentStatus.WORKING,
-    "PermissionRequest": AgentStatus.WAITING,
+    "PermissionRequest": AgentStatus.WAITING,   # kept for backward compat; Claude emits "Notification"
+    "Notification":      AgentStatus.WAITING,   # Claude Code's actual permission/idle prompt event
     "Stop":              AgentStatus.IDLE,
     "SessionEnd":        AgentStatus.OFFLINE,
 }
@@ -66,7 +67,7 @@ HOOK_SCRIPT: Path = Path.home() / ".claude-control" / "hooks" / "status-hook.sh"
 CLAUDE_SETTINGS: Path = Path.home() / ".claude" / "settings.json"
 
 # Hook types that the status hook must be registered for
-_STATUS_HOOK_EVENTS = ("SessionStart", "UserPromptSubmit", "Stop", "SessionEnd", "PostToolUse")
+_STATUS_HOOK_EVENTS = ("SessionStart", "UserPromptSubmit", "Notification", "Stop", "SessionEnd", "PostToolUse")
 
 
 def ensure_status_hooks() -> None:

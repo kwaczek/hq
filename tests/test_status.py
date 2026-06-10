@@ -113,9 +113,51 @@ def test_event_to_status_session_start_maps_to_idle() -> None:
     assert _EVENT_TO_STATUS["SessionStart"] == AgentStatus.IDLE
 
 
-def test_event_to_status_has_exactly_five_keys() -> None:
-    """_EVENT_TO_STATUS maps the 5 known events."""
-    assert set(_EVENT_TO_STATUS.keys()) == {"SessionStart", "UserPromptSubmit", "PermissionRequest", "Stop", "SessionEnd"}
+def test_event_to_status_has_exactly_six_keys() -> None:
+    """_EVENT_TO_STATUS maps the 6 known events (added Notification for real permission prompts)."""
+    assert set(_EVENT_TO_STATUS.keys()) == {
+        "SessionStart", "UserPromptSubmit", "PermissionRequest", "Notification", "Stop", "SessionEnd"
+    }
+
+
+def test_event_to_status_notification_maps_to_waiting() -> None:
+    """Notification event maps to WAITING status (Claude Code's actual permission prompt event)."""
+    assert _EVENT_TO_STATUS["Notification"] == AgentStatus.WAITING
+
+
+def test_notification_registered_as_hook_event() -> None:
+    """Notification must be in _STATUS_HOOK_EVENTS so the hook captures it."""
+    assert "Notification" in _STATUS_HOOK_EVENTS
+
+
+def test_read_status_returns_waiting_for_notification_event(tmp_path: Path) -> None:
+    """_read_status() returns WAITING for event 'Notification' when PID is alive."""
+    pid = 12345
+    event_file = tmp_path / f"{pid}.json"
+    event_file.write_text(json.dumps({"event": "Notification"}))
+
+    poller = StatusPoller(events_dir=tmp_path)
+    with patch("psutil.pid_exists", return_value=True):
+        result = poller._read_status(pid)
+    assert result == AgentStatus.WAITING
+
+
+def test_read_status_clears_waiting_on_post_tool_use(tmp_path: Path) -> None:
+    """After a Notification event, PostToolUse overwrites the file and clears waiting to WORKING."""
+    pid = 12345
+    event_file = tmp_path / f"{pid}.json"
+    # First: Notification puts the agent in WAITING
+    event_file.write_text(json.dumps({"event": "Notification"}))
+
+    poller = StatusPoller(events_dir=tmp_path)
+    with patch("psutil.pid_exists", return_value=True):
+        assert poller._read_status(pid) == AgentStatus.WAITING
+
+    # Then: PostToolUse overwrites and clears waiting
+    event_file.write_text(json.dumps({"event": "PostToolUse"}))
+    with patch("psutil.pid_exists", return_value=True):
+        result = poller._read_status(pid)
+    assert result == AgentStatus.WORKING
 
 
 # ---------------------------------------------------------------------------
