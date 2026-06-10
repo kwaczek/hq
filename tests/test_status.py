@@ -18,6 +18,7 @@ from hq.status import (
     _EVENT_TO_STATUS,
     _STATUS_HOOK_EVENTS,
     _find_agent_child,
+    _install_bundled_hook,
     ensure_status_hooks,
     get_other_profile_summaries,
 )
@@ -490,16 +491,52 @@ def test_ensure_status_hooks_creates_hooks_key_if_missing(tmp_path: Path) -> Non
     assert len(data["hooks"]) == len(_STATUS_HOOK_EVENTS)
 
 
-def test_ensure_status_hooks_noop_if_hook_script_missing(tmp_path: Path) -> None:
-    """ensure_status_hooks() does nothing if status-hook.sh doesn't exist."""
+def test_ensure_status_hooks_noop_if_hook_script_missing_and_install_fails(tmp_path: Path) -> None:
+    """ensure_status_hooks() does nothing if hook is missing AND bundled install fails."""
     settings_file = tmp_path / "settings.json"
     settings_file.write_text(json.dumps({}))
     missing_script = tmp_path / "nonexistent.sh"
 
     with patch("hq.status.CLAUDE_SETTINGS", settings_file), \
+         patch("hq.status.HOOK_SCRIPT", missing_script), \
+         patch("hq.status._install_bundled_hook", return_value=False):
+        ensure_status_hooks()
+
+    # Settings should be untouched when install fails and script is still missing
+    data = json.loads(settings_file.read_text())
+    assert "hooks" not in data
+
+
+# ---------------------------------------------------------------------------
+# _install_bundled_hook()
+# ---------------------------------------------------------------------------
+
+
+def test_install_bundled_hook_creates_script(tmp_path: Path) -> None:
+    """_install_bundled_hook() copies the bundled script, makes it executable."""
+    import os
+
+    dest = tmp_path / "hooks" / "status-hook.sh"
+    with patch("hq.status.HOOK_SCRIPT", dest):
+        result = _install_bundled_hook()
+
+    assert result is True, "Expected _install_bundled_hook() to return True"
+    assert dest.exists(), "Hook script should be created"
+    assert os.access(dest, os.X_OK), "Hook script should be executable"
+    assert "hook_event_name" in dest.read_text(), "Hook script should contain hook_event_name"
+
+
+def test_ensure_status_hooks_installs_bundled_when_missing(tmp_path: Path) -> None:
+    """ensure_status_hooks() installs the bundled hook and registers Notification when script is missing."""
+    settings_file = tmp_path / "settings.json"
+    settings_file.write_text(json.dumps({}))
+    missing_script = tmp_path / "hooks" / "status-hook.sh"
+
+    with patch("hq.status.CLAUDE_SETTINGS", settings_file), \
          patch("hq.status.HOOK_SCRIPT", missing_script):
         ensure_status_hooks()
 
-    # Settings should be untouched
+    assert missing_script.exists(), "Bundled hook script should be installed"
     data = json.loads(settings_file.read_text())
-    assert "hooks" not in data
+    assert "hooks" in data, "hooks key should be written to settings"
+    assert "Notification" in data["hooks"], "Notification event should be registered"
