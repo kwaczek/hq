@@ -133,9 +133,20 @@ def discover_hooks(project_path: str) -> list[tuple[str, str, str]]:
             for hook_entry in hook_list:
                 if not isinstance(hook_entry, dict):
                     continue
-                command = hook_entry.get("command", "")
-                if command:
-                    results.append((event_name, command, source))
+                inner_hooks = hook_entry.get("hooks")
+                if isinstance(inner_hooks, list):
+                    # Claude Code schema: commands nest one level deeper
+                    for inner in inner_hooks:
+                        if not isinstance(inner, dict):
+                            continue
+                        command = inner.get("command", "")
+                        if command:
+                            results.append((event_name, command, source))
+                else:
+                    # Legacy/flat entry with a top-level command
+                    command = hook_entry.get("command", "")
+                    if command:
+                        results.append((event_name, command, source))
 
     return results
 

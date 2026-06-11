@@ -193,13 +193,20 @@ class TestDiscoverHooks:
         settings_dir = project_dir / ".claude"
         settings_dir.mkdir()
         settings_json = settings_dir / "settings.json"
+        # Real Claude Code schema: commands nest inside entry["hooks"] —
+        # the same format HQ's ensure_status_hooks writes.
         settings_json.write_text(json.dumps({
             "hooks": {
                 "Stop": [
-                    {"type": "command", "command": "/path/to/hook.sh"}
+                    {"matcher": "", "hooks": [
+                        {"type": "command", "command": "/path/to/hook.sh"}
+                    ]}
                 ],
                 "UserPromptSubmit": [
-                    {"type": "command", "command": "/path/to/other-hook.sh"}
+                    {"matcher": "", "hooks": [
+                        {"type": "command", "command": "/path/to/other-hook.sh"},
+                        {"type": "command", "command": "/path/to/second-hook.sh"},
+                    ]}
                 ]
             }
         }))
@@ -210,10 +217,37 @@ class TestDiscoverHooks:
         with patch("hq.inspector.Path.home", return_value=fake_home):
             results = discover_hooks(str(project_dir))
 
-        assert len(results) == 2
+        assert len(results) == 3
         events = [event for event, _, _ in results]
         assert "Stop" in events
-        assert "UserPromptSubmit" in events
+        assert events.count("UserPromptSubmit") == 2
+        commands = [cmd for _, cmd, _ in results]
+        assert "/path/to/hook.sh" in commands
+        assert "/path/to/second-hook.sh" in commands
+
+    def test_parses_legacy_flat_hook_entries(self, tmp_path: Path) -> None:
+        """Flat entries with a top-level command are still tolerated."""
+        from hq.inspector import discover_hooks
+
+        project_dir = tmp_path / "project"
+        project_dir.mkdir()
+        settings_dir = project_dir / ".claude"
+        settings_dir.mkdir()
+        (settings_dir / "settings.json").write_text(json.dumps({
+            "hooks": {
+                "Stop": [
+                    {"type": "command", "command": "/path/to/flat-hook.sh"}
+                ]
+            }
+        }))
+
+        fake_home = tmp_path / "home"
+        fake_home.mkdir()
+
+        with patch("hq.inspector.Path.home", return_value=fake_home):
+            results = discover_hooks(str(project_dir))
+
+        assert results == [("Stop", "/path/to/flat-hook.sh", "project")]
 
     def test_returns_empty_when_settings_json_missing(self, tmp_path: Path) -> None:
         """discover_hooks returns empty list when no settings.json exists."""
