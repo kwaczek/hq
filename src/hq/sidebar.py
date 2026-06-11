@@ -286,7 +286,7 @@ def render_sidebar(profile: Profile, state: SidebarState | int) -> RenderableTyp
 
     # Profile header: bold {color} dot + name + compact status count (D-07)
     status_summary = _build_status_summary(_state.agent_statuses, _state.window_agent_types)
-    tree = Tree(f"[bold {rc}]● {profile.name}[/bold {rc}]{status_summary}")
+    tree = Tree(f"[bold {rc}]● {escape(profile.name)}[/bold {rc}]{status_summary}")
 
     if _state.mode == SidebarMode.CONFIRM_DELETE:
         _render_project_list(tree, profile, _state)
@@ -294,11 +294,11 @@ def render_sidebar(profile: Profile, state: SidebarState | int) -> RenderableTyp
         if target.startswith("session:"):
             wname = target[len("session:"):]
             display = _state.session_labels.get(wname, wname)
-            tree.add(f"[bold red]Delete session '{display}'? (y/n)[/bold red]")
+            tree.add(f"[bold red]Delete session '{escape(display)}'? (y/n)[/bold red]")
         elif target.startswith("project:"):
             pidx = int(target[len("project:"):])
             if 0 <= pidx < len(profile.projects):
-                tree.add(f"[bold red]Delete project '{profile.projects[pidx].name}'? (y/n)[/bold red]")
+                tree.add(f"[bold red]Delete project '{escape(profile.projects[pidx].name)}'? (y/n)[/bold red]")
     elif _state.mode == SidebarMode.ADD_PROJECT:
         # ADD_PROJECT folder browser works regardless of whether profile has projects
         _render_add_project(tree, profile, _state)
@@ -472,14 +472,15 @@ def _render_multi_profile_list(
             prof = state.profiles[pi]
             rc = rich_color(prof.color)
             summary = _profile_status_summary(state, prof.name)
-            node = tree.add(f"[bold {rc}]● {prof.name}[/bold {rc}]{summary}")
+            node = tree.add(f"[bold {rc}]● {escape(prof.name)}[/bold {rc}]{summary}")
             profile_nodes[pi] = node
 
         elif item_type == "project":
             pi, proj_idx = item_value  # type: ignore[misc]
             prof = state.profiles[pi]
             proj = prof.projects[proj_idx]
-            label = f"[bold]> {proj.name}[/bold]" if is_selected else f"[bold]  {proj.name}[/bold]"
+            safe_proj_name = escape(proj.name)
+            label = f"[bold]> {safe_proj_name}[/bold]" if is_selected else f"[bold]  {safe_proj_name}[/bold]"
             parent = profile_nodes.get(pi, tree)
             node = parent.add(label)  # type: ignore[attr-defined]
             project_nodes[(pi, proj_idx)] = node
@@ -494,9 +495,9 @@ def _render_multi_profile_list(
             badge = CODEX_BADGE if state.window_agent_types.get(wkey) == "codex" else BADGE[agent_status]
             display_label = state.session_labels.get(wkey)
             if display_label is not None:
-                node_text = f"{pname}: {display_label}"
+                node_text = f"{escape(pname)}: {escape(display_label)}"
             else:
-                node_text = display_wname
+                node_text = escape(display_wname)
             # Dead session grace period: dimmed with hourglass and countdown
             if wkey in state.dead_since:
                 elapsed = time.monotonic() - state.dead_since[wkey]
@@ -553,7 +554,7 @@ def _render_multi_profile_list_with_menu(
             prof = state.profiles[pi]
             rc = rich_color(prof.color)
             summary = _profile_status_summary(state, prof.name)
-            node = tree.add(f"[bold {rc}]● {prof.name}[/bold {rc}]{summary}")
+            node = tree.add(f"[bold {rc}]● {escape(prof.name)}[/bold {rc}]{summary}")
             profile_nodes[pi] = node
 
         elif item_type == "project":
@@ -561,9 +562,10 @@ def _render_multi_profile_list_with_menu(
             prof = state.profiles[pi]
             proj = prof.projects[proj_idx]
             parent = profile_nodes.get(pi, tree)
+            safe_proj_name = escape(proj.name)
 
             if pi == active_pi and proj_idx == state.project_index:
-                label = f"[bold]> {proj.name}[/bold]"
+                label = f"[bold]> {safe_proj_name}[/bold]"
                 proj_node = parent.add(label)  # type: ignore[attr-defined]
                 for mi, menu_label in enumerate(menu_items):
                     if mi == state.menu_index:
@@ -571,7 +573,7 @@ def _render_multi_profile_list_with_menu(
                     else:
                         proj_node.add(f"[dim]  {menu_label}[/dim]")
             else:
-                parent.add(f"[bold]  {proj.name}[/bold]")  # type: ignore[attr-defined]
+                parent.add(f"[bold]  {safe_proj_name}[/bold]")  # type: ignore[attr-defined]
 
         elif item_type == "add_project":
             pi = int(item_value)
@@ -595,7 +597,7 @@ def _render_multi_profile_list_with_resume(
             prof = state.profiles[pi]
             rc = rich_color(prof.color)
             summary = _profile_status_summary(state, prof.name)
-            node = tree.add(f"[bold {rc}]● {prof.name}[/bold {rc}]{summary}")
+            node = tree.add(f"[bold {rc}]● {escape(prof.name)}[/bold {rc}]{summary}")
             profile_nodes[pi] = node
 
         elif item_type == "project":
@@ -603,9 +605,10 @@ def _render_multi_profile_list_with_resume(
             prof = state.profiles[pi]
             proj = prof.projects[proj_idx]
             parent = profile_nodes.get(pi, tree)
+            safe_proj_name = escape(proj.name)
 
             if pi == active_pi and proj_idx == state.project_index:
-                label = f"[bold]> {proj.name}[/bold]"
+                label = f"[bold]> {safe_proj_name}[/bold]"
                 proj_node = parent.add(label)  # type: ignore[attr-defined]
                 sessions = state.sessions.get(proj.name, [])
                 if not sessions:
@@ -617,7 +620,7 @@ def _render_multi_profile_list_with_resume(
                         entry = _format_resume_entry(info, is_sess_selected)
                         proj_node.add(entry)
             else:
-                parent.add(f"[bold]  {proj.name}[/bold]")  # type: ignore[attr-defined]
+                parent.add(f"[bold]  {safe_proj_name}[/bold]")  # type: ignore[attr-defined]
 
         elif item_type == "add_project":
             pi = int(item_value)
@@ -640,9 +643,10 @@ def _render_rename_input(
             and state.project_index == proj_idx
         )
         if is_rename_target:
-            label = f"[bold]> \\[renaming: {state.rename_buffer}|][/bold]"
+            safe_buf = state.rename_buffer.replace("[", r"\[")
+            label = f"[bold]> \\[renaming: {safe_buf}|][/bold]"
         else:
-            display_name = marquee_text(proj.name, state.marquee_tick)
+            display_name = escape(marquee_text(proj.name, state.marquee_tick))
             is_selected = state.project_index == proj_idx
             if is_selected:
                 label = f"[bold]> {display_name}[/bold]"
@@ -664,13 +668,14 @@ def _render_rename_input(
                 and state.rename_target == f"session:{wname}"
             )
             if is_rename_target:
-                session_label = f"[bold]{badge} \\[renaming: {state.rename_buffer}|][/bold]"
+                safe_buf = state.rename_buffer.replace("[", r"\[")
+                session_label = f"[bold]{badge} \\[renaming: {safe_buf}|][/bold]"
             else:
                 if display_label is not None:
-                    node_text = f"{proj.name}: {display_label}"
+                    raw_node_text = f"{proj.name}: {display_label}"
                 else:
-                    node_text = wname
-                node_text = marquee_text(node_text, state.marquee_tick)
+                    raw_node_text = wname
+                node_text = escape(marquee_text(raw_node_text, state.marquee_tick))
                 is_selected = (
                     state.nav_level == 1
                     and state.project_index == proj_idx
@@ -725,7 +730,7 @@ def _render_project_list(
         ) or (
             state.nav_level == 1 and state.project_index == proj_idx
         )
-        display_name = marquee_text(proj.name, state.marquee_tick)
+        display_name = escape(marquee_text(proj.name, state.marquee_tick))
         hint_letter = hint_by_pos.get((proj_idx, -1), "")
         hint_suffix = f" [bold cyan]{hint_letter}[/bold cyan]" if hint_letter else ""
         if is_selected:
@@ -743,10 +748,10 @@ def _render_project_list(
             badge = CODEX_BADGE if state.window_agent_types.get(wname) == "codex" else BADGE[agent_status]
             display_label = state.session_labels.get(wname)
             if display_label is not None:
-                node_text = f"{proj.name}: {display_label}"
+                raw_node_text = f"{proj.name}: {display_label}"
             else:
-                node_text = wname
-            node_text = marquee_text(node_text, state.marquee_tick)
+                raw_node_text = wname
+            node_text = escape(marquee_text(raw_node_text, state.marquee_tick))
             is_session_selected = (
                 state.nav_level == 1
                 and state.project_index == proj_idx
@@ -808,7 +813,7 @@ def _render_project_menu(
     except Exception:
         menu_items = ["New claude", "Resume session"]
     for i, proj in enumerate(profile.projects):
-        display_name = marquee_text(proj.name, state.marquee_tick)
+        display_name = escape(marquee_text(proj.name, state.marquee_tick))
         is_selected = state.project_index == i
         if is_selected:
             label = f"[bold]> {display_name}[/bold]"
@@ -829,7 +834,7 @@ def _render_resume_list(
 ) -> None:
     """Render RESUME_LIST mode: project list with session entries under selected project."""
     for i, proj in enumerate(profile.projects):
-        display_name = marquee_text(proj.name, state.marquee_tick)
+        display_name = escape(marquee_text(proj.name, state.marquee_tick))
         is_selected = state.project_index == i
         if is_selected:
             label = f"[bold]> {display_name}[/bold]"
@@ -908,10 +913,11 @@ def _render_add_project(
                 entry_rel = entry
             already_added = entry_rel in registered_paths
             suffix = " [dim](added)[/dim]" if already_added else ""
+            safe_entry = escape(entry)
             if is_selected:
-                label = f"[bold]> {entry}[/bold]{suffix}"
+                label = f"[bold]> {safe_entry}[/bold]{suffix}"
             else:
-                label = f"[dim]  {entry}[/dim]{suffix}"
+                label = f"[dim]  {safe_entry}[/dim]{suffix}"
         tree.add(label)
 
     # Hint line

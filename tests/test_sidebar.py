@@ -4259,15 +4259,22 @@ class TestSidebarMarkupSafety:
 
     # --- profile name in profile header ---
 
-    def test_profile_name_with_brackets_in_header_does_not_raise(self) -> None:
-        """A profile named '[x]' renders without MarkupError in the tree header."""
+    def test_profile_name_with_closing_tag_in_header_does_not_raise(self) -> None:
+        """A profile named '[/bold]myprof' renders without MarkupError.
+
+        Note: Profile.name is uppercased by the model, so lowercase tag-like names
+        (e.g. '[x]') become '[X]' which Rich doesn't parse as markup. However, the
+        closing-tag pattern '[/bold]' becomes '[/BOLD]' which IS parsed by Rich and
+        can cause MarkupError. This test covers that real attack surface.
+        """
         profile = _make_profile(
-            name="[x]",
+            name="[/bold]myprof",
             projects=[{"name": "proj", "path": "proj"}],
         )
         state = SidebarState(mode=SidebarMode.PROJECT_LIST)
+        # Should not raise; literal '[/BOLD]MYPROF' must appear in output
         output = self._render_sidebar_plain(profile, state)
-        assert "[x]" in output
+        assert "[/BOLD]MYPROF" in output
 
     # --- CONFIRM_DELETE session label ---
 
