@@ -4317,3 +4317,65 @@ class TestSidebarMarkupSafety:
         )
         output = self._render_sidebar_plain(profile, state)
         assert "[config]" in output
+
+
+# ---------------------------------------------------------------------------
+# _rekey_new_window (bug #39)
+# ---------------------------------------------------------------------------
+
+
+class TestRekeyNewWindow:
+    def test_bare_key_gets_profile_prefix(self) -> None:
+        from hq.sidebar import _rekey_new_window
+
+        profile = _make_profile(name="PROF1")
+        state = SidebarState(active_windows={"app:abc": "app"})
+
+        _rekey_new_window(state, profile)
+
+        assert "PROF1/app:abc" in state.active_windows
+        assert "app:abc" not in state.active_windows
+
+    def test_already_prefixed_key_untouched(self) -> None:
+        from hq.sidebar import _rekey_new_window
+
+        profile = _make_profile(name="PROF1")
+        state = SidebarState(
+            profiles=[profile],
+            active_windows={"PROF1/app:abc": "app"},
+        )
+
+        _rekey_new_window(state, profile)
+
+        assert state.active_windows == {"PROF1/app:abc": "app"}
+
+    def test_window_agent_types_migrated(self) -> None:
+        """Regression #39: agent type must survive re-keying."""
+        from hq.sidebar import _rekey_new_window
+
+        profile = _make_profile(name="PROF1")
+        state = SidebarState(
+            active_windows={"app:abc": "app"},
+            window_agent_types={"app:abc": "codex"},
+        )
+
+        _rekey_new_window(state, profile)
+
+        assert state.window_agent_types.get("PROF1/app:abc") == "codex"
+        assert "app:abc" not in state.window_agent_types
+
+    def test_bare_key_with_slash_in_project_name_rekeyed(self) -> None:
+        """Regression #39: a '/' inside a project-derived window name must not
+        be mistaken for an existing profile prefix."""
+        from hq.sidebar import _rekey_new_window
+
+        profile = _make_profile(name="PROF1")
+        state = SidebarState(
+            profiles=[profile],
+            active_windows={"nested/proj:abc": "nested/proj"},
+        )
+
+        _rekey_new_window(state, profile)
+
+        assert "PROF1/nested/proj:abc" in state.active_windows
+        assert "nested/proj:abc" not in state.active_windows

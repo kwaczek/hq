@@ -1890,6 +1890,10 @@ def _handle_key_multi(
                                     _launch_resume_session(state, proj, abs_path, session_info, ts, prof)
                                 else:
                                     _launch_new_session(state, proj, abs_path, ts, prof)
+                                # Re-key the bare window name with the profile
+                                # prefix so the session stays visible in the
+                                # --all tree and gets status-polled (bug #39)
+                                _rekey_new_window(state, prof)
                     else:
                         # Switch tmux client to this profile's session
                         subprocess.run(
@@ -2127,19 +2131,24 @@ def _rekey_new_window(state: SidebarState, profile: Profile) -> None:
     adds the prefix for multi-mode consistency.
     """
     prefix = f"{profile.name}/"
+    # A key is already prefixed only if it starts with a known profile prefix —
+    # a '/' inside a project-derived window name must not be mistaken for one.
+    known_prefixes = tuple(f"{p.name}/" for p in state.profiles) or (prefix,)
     to_rekey: list[tuple[str, str]] = []
     for wname, pname in list(state.active_windows.items()):
-        if not wname.startswith(prefix) and "/" not in wname:
+        if not wname.startswith(known_prefixes):
             to_rekey.append((wname, pname))
     for old_key, pname in to_rekey:
         new_key = f"{prefix}{old_key}"
         del state.active_windows[old_key]
         state.active_windows[new_key] = pname
-        # Migrate labels and statuses too
+        # Migrate labels, statuses, and agent types too
         if old_key in state.session_labels:
             state.session_labels[new_key] = state.session_labels.pop(old_key)
         if old_key in state.agent_statuses:
             state.agent_statuses[new_key] = state.agent_statuses.pop(old_key)
+        if old_key in state.window_agent_types:
+            state.window_agent_types[new_key] = state.window_agent_types.pop(old_key)
         if old_key in state.manual_labels:
             state.manual_labels.discard(old_key)
             state.manual_labels.add(new_key)
