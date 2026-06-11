@@ -116,6 +116,20 @@ class TestProfileEdit:
         assert result.exit_code == 1
         assert "Error" in result.output
 
+    def test_profile_edit_invalid_color_fails_and_config_stays_loadable(self, tmp_path):
+        """Regression #37: an invalid --color must not be written to disk."""
+        from hq.config import load_config
+
+        config_path = tmp_path / "config.yaml"
+        app = _make_app(config_path)
+        runner.invoke(app, ["profile", "add", "PERSONAL", "--root", str(tmp_path), "--color", "blue"])
+        result = runner.invoke(app, ["profile", "edit", "PERSONAL", "--color", "purple"])
+        assert result.exit_code == 1
+        assert "Error" in result.output
+        # Config on disk must still load and keep the original color
+        config = load_config()
+        assert config.profiles[0].color == "blue"
+
 
 class TestProfileRm:
     def test_profile_rm_confirms_and_removes(self, tmp_path):

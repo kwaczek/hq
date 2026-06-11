@@ -2,7 +2,7 @@
 
 import re
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, ConfigDict, field_validator
 
 PRESET_COLORS: set[str] = {
     "blue",
@@ -25,6 +25,10 @@ class Project(BaseModel):
 
 class Profile(BaseModel):
     """A named profile mapping a root folder and color to a set of projects."""
+
+    # Re-run field validators on attribute assignment so e.g.
+    # `hq profile edit --color` can't write an invalid color to disk (#37).
+    model_config = ConfigDict(validate_assignment=True)
 
     name: str
     root: str
