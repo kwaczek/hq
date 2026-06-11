@@ -5,9 +5,14 @@ from typing import Any
 
 from pydantic import ValidationError
 from ruamel.yaml import YAML
+from ruamel.yaml.error import YAMLError
 from xdg_base_dirs import xdg_config_home
 
 from hq.models import HQConfig, Profile, Project
+
+
+class ConfigError(Exception):
+    """Raised when the config file cannot be loaded or validated."""
 
 _CONFIG_DIR = xdg_config_home() / "hq"
 _CONFIG_PATH = _CONFIG_DIR / "config.yaml"
@@ -40,16 +45,43 @@ def ensure_config(path: Path | None = None) -> Path:
 
 
 def load_config(path: Path | None = None) -> HQConfig:
-    """Load and validate config. Auto-creates if missing. Exits on invalid."""
+    """Load and validate config. Auto-creates if missing.
+
+    Raises ConfigError (an Exception subclass) on any malformed config —
+    NEVER SystemExit, so callers guarding with `except Exception` can recover.
+    """
     p = ensure_config(path)
     yaml = YAML()
-    raw: Any = yaml.load(p.read_text()) or {}
     try:
-        return HQConfig.model_validate(dict(raw) if raw else {})
-    except ValidationError as e:
-        raise SystemExit(
+        raw: Any = yaml.load(p.read_text()) or {}
+        if not isinstance(raw, dict):
+            raise ConfigError(
+                f"[hq] Config error in {p}:\nTop-level config must be a mapping, "
+                f"got {type(raw).__name__}.\n\nFix the config or delete it to reset."
+            )
+        return HQConfig.model_validate(raw)
+    except YAMLError as e:
+        raise ConfigError(
             f"[hq] Config error in {p}:\n{e}\n\nFix the config or delete it to reset."
         ) from e
+    except ValidationError as e:
+        raise ConfigError(
+            f"[hq] Config error in {p}:\n{e}\n\nFix the config or delete it to reset."
+        ) from e
+
+
+def load_config_or_exit(path: Path | None = None) -> HQConfig:
+    """CLI boundary: load_config but convert ConfigError to a clean exit (code 1).
+
+    Use ONLY at process entry points, never inside long-running loops like the sidebar.
+    """
+    try:
+        return load_config(path)
+    except ConfigError as e:
+        import sys
+
+        print(str(e), file=sys.stderr)
+        raise SystemExit(1) from e
 
 
 def save_config(config: HQConfig, path: Path | None = None) -> None:

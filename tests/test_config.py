@@ -4,6 +4,7 @@ import pytest
 from pathlib import Path
 from hq.models import HQConfig
 from hq.config import load_config, save_config, ensure_config
+from hq import config as config_module
 
 
 class TestHQConfigModel:
@@ -64,8 +65,28 @@ class TestLoadConfig:
     def test_load_invalid_config_exits(self, tmp_path):
         config_path = tmp_path / "config.yaml"
         config_path.write_text("schema_version: not_a_number\n")
-        with pytest.raises(SystemExit, match="Config error"):
+        from hq.config import ConfigError
+        with pytest.raises(ConfigError, match="Config error"):
             load_config(config_path)
+
+    def test_load_malformed_yaml_raises_config_error(self, tmp_path):
+        config_path = tmp_path / "config.yaml"
+        config_path.write_text("profiles: [unclosed\n")
+        from hq.config import ConfigError
+        with pytest.raises(ConfigError):
+            load_config(config_path)
+
+    def test_load_non_dict_root_raises_config_error(self, tmp_path):
+        config_path = tmp_path / "config.yaml"
+        config_path.write_text("- a\n- b\n")
+        from hq.config import ConfigError
+        with pytest.raises(ConfigError):
+            load_config(config_path)
+
+    def test_config_error_is_exception_subclass(self):
+        from hq.config import ConfigError
+        assert issubclass(ConfigError, Exception)
+        assert not issubclass(ConfigError, SystemExit)
 
 
 class TestSaveConfig:
