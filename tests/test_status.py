@@ -18,6 +18,7 @@ from hq.status import (
     _EVENT_TO_STATUS,
     _STATUS_HOOK_EVENTS,
     _find_agent_child,
+    _install_bundled_hook,
     ensure_status_hooks,
     get_other_profile_summaries,
 )
@@ -113,9 +114,51 @@ def test_event_to_status_session_start_maps_to_idle() -> None:
     assert _EVENT_TO_STATUS["SessionStart"] == AgentStatus.IDLE
 
 
-def test_event_to_status_has_exactly_five_keys() -> None:
-    """_EVENT_TO_STATUS maps the 5 known events."""
-    assert set(_EVENT_TO_STATUS.keys()) == {"SessionStart", "UserPromptSubmit", "PermissionRequest", "Stop", "SessionEnd"}
+def test_event_to_status_has_exactly_six_keys() -> None:
+    """_EVENT_TO_STATUS maps the 6 known events (added Notification for real permission prompts)."""
+    assert set(_EVENT_TO_STATUS.keys()) == {
+        "SessionStart", "UserPromptSubmit", "PermissionRequest", "Notification", "Stop", "SessionEnd"
+    }
+
+
+def test_event_to_status_notification_maps_to_waiting() -> None:
+    """Notification event maps to WAITING status (Claude Code's actual permission prompt event)."""
+    assert _EVENT_TO_STATUS["Notification"] == AgentStatus.WAITING
+
+
+def test_notification_registered_as_hook_event() -> None:
+    """Notification must be in _STATUS_HOOK_EVENTS so the hook captures it."""
+    assert "Notification" in _STATUS_HOOK_EVENTS
+
+
+def test_read_status_returns_waiting_for_notification_event(tmp_path: Path) -> None:
+    """_read_status() returns WAITING for event 'Notification' when PID is alive."""
+    pid = 12345
+    event_file = tmp_path / f"{pid}.json"
+    event_file.write_text(json.dumps({"event": "Notification"}))
+
+    poller = StatusPoller(events_dir=tmp_path)
+    with patch("psutil.pid_exists", return_value=True):
+        result = poller._read_status(pid)
+    assert result == AgentStatus.WAITING
+
+
+def test_read_status_clears_waiting_on_post_tool_use(tmp_path: Path) -> None:
+    """After a Notification event, PostToolUse overwrites the file and clears waiting to WORKING."""
+    pid = 12345
+    event_file = tmp_path / f"{pid}.json"
+    # First: Notification puts the agent in WAITING
+    event_file.write_text(json.dumps({"event": "Notification"}))
+
+    poller = StatusPoller(events_dir=tmp_path)
+    with patch("psutil.pid_exists", return_value=True):
+        assert poller._read_status(pid) == AgentStatus.WAITING
+
+    # Then: PostToolUse overwrites and clears waiting
+    event_file.write_text(json.dumps({"event": "PostToolUse"}))
+    with patch("psutil.pid_exists", return_value=True):
+        result = poller._read_status(pid)
+    assert result == AgentStatus.WORKING
 
 
 # ---------------------------------------------------------------------------
@@ -448,16 +491,52 @@ def test_ensure_status_hooks_creates_hooks_key_if_missing(tmp_path: Path) -> Non
     assert len(data["hooks"]) == len(_STATUS_HOOK_EVENTS)
 
 
-def test_ensure_status_hooks_noop_if_hook_script_missing(tmp_path: Path) -> None:
-    """ensure_status_hooks() does nothing if status-hook.sh doesn't exist."""
+def test_ensure_status_hooks_noop_if_hook_script_missing_and_install_fails(tmp_path: Path) -> None:
+    """ensure_status_hooks() does nothing if hook is missing AND bundled install fails."""
     settings_file = tmp_path / "settings.json"
     settings_file.write_text(json.dumps({}))
     missing_script = tmp_path / "nonexistent.sh"
 
     with patch("hq.status.CLAUDE_SETTINGS", settings_file), \
+         patch("hq.status.HOOK_SCRIPT", missing_script), \
+         patch("hq.status._install_bundled_hook", return_value=False):
+        ensure_status_hooks()
+
+    # Settings should be untouched when install fails and script is still missing
+    data = json.loads(settings_file.read_text())
+    assert "hooks" not in data
+
+
+# ---------------------------------------------------------------------------
+# _install_bundled_hook()
+# ---------------------------------------------------------------------------
+
+
+def test_install_bundled_hook_creates_script(tmp_path: Path) -> None:
+    """_install_bundled_hook() copies the bundled script, makes it executable."""
+    import os
+
+    dest = tmp_path / "hooks" / "status-hook.sh"
+    with patch("hq.status.HOOK_SCRIPT", dest):
+        result = _install_bundled_hook()
+
+    assert result is True, "Expected _install_bundled_hook() to return True"
+    assert dest.exists(), "Hook script should be created"
+    assert os.access(dest, os.X_OK), "Hook script should be executable"
+    assert "hook_event_name" in dest.read_text(), "Hook script should contain hook_event_name"
+
+
+def test_ensure_status_hooks_installs_bundled_when_missing(tmp_path: Path) -> None:
+    """ensure_status_hooks() installs the bundled hook and registers Notification when script is missing."""
+    settings_file = tmp_path / "settings.json"
+    settings_file.write_text(json.dumps({}))
+    missing_script = tmp_path / "hooks" / "status-hook.sh"
+
+    with patch("hq.status.CLAUDE_SETTINGS", settings_file), \
          patch("hq.status.HOOK_SCRIPT", missing_script):
         ensure_status_hooks()
 
-    # Settings should be untouched
+    assert missing_script.exists(), "Bundled hook script should be installed"
     data = json.loads(settings_file.read_text())
-    assert "hooks" not in data
+    assert "hooks" in data, "hooks key should be written to settings"
+    assert "Notification" in data["hooks"], "Notification event should be registered"

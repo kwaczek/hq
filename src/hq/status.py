@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.resources
 import json
 from dataclasses import dataclass, field
 from enum import Enum
@@ -17,7 +18,7 @@ import psutil
 
 class AgentStatus(Enum):
     WORKING = "working"   # last event == "UserPromptSubmit"
-    WAITING = "waiting"   # last event == "PermissionRequest" (agent needs user input)
+    WAITING = "waiting"   # last event == "Notification" (Claude Code's permission/idle prompt)
     IDLE = "idle"         # last event == "Stop"
     OFFLINE = "offline"   # last event == "SessionEnd"
     ERRORED = "errored"   # PID not running AND event != "SessionEnd"
@@ -50,7 +51,8 @@ CODEX_BADGE: str = "[magenta]◆[/magenta]"
 _EVENT_TO_STATUS: dict[str, AgentStatus] = {
     "SessionStart":      AgentStatus.IDLE,
     "UserPromptSubmit":  AgentStatus.WORKING,
-    "PermissionRequest": AgentStatus.WAITING,
+    "PermissionRequest": AgentStatus.WAITING,   # kept for backward compat; Claude emits "Notification"
+    "Notification":      AgentStatus.WAITING,   # Claude Code's actual permission/idle prompt event
     "Stop":              AgentStatus.IDLE,
     "SessionEnd":        AgentStatus.OFFLINE,
 }
@@ -66,7 +68,23 @@ HOOK_SCRIPT: Path = Path.home() / ".claude-control" / "hooks" / "status-hook.sh"
 CLAUDE_SETTINGS: Path = Path.home() / ".claude" / "settings.json"
 
 # Hook types that the status hook must be registered for
-_STATUS_HOOK_EVENTS = ("SessionStart", "UserPromptSubmit", "Stop", "SessionEnd", "PostToolUse")
+_STATUS_HOOK_EVENTS = ("SessionStart", "UserPromptSubmit", "Notification", "Stop", "SessionEnd", "PostToolUse")
+
+
+def _install_bundled_hook() -> bool:
+    """Copy the bundled status_hook.sh from package data to HOOK_SCRIPT.
+
+    Creates parent directories and sets the script executable (0o755).
+    Returns True on success, False on any OS/IO/import error.
+    """
+    try:
+        script_text = importlib.resources.files("hq").joinpath("status_hook.sh").read_text()
+        HOOK_SCRIPT.parent.mkdir(parents=True, exist_ok=True)
+        HOOK_SCRIPT.write_text(script_text)
+        HOOK_SCRIPT.chmod(0o755)
+        return True
+    except (OSError, FileNotFoundError, ModuleNotFoundError, TypeError):
+        return False
 
 
 def ensure_status_hooks() -> None:
@@ -74,9 +92,12 @@ def ensure_status_hooks() -> None:
 
     Checks ~/.claude/settings.json for status-hook.sh entries under each required
     hook event type. Adds missing entries without disturbing existing hooks.
+    On a fresh install (no HOOK_SCRIPT), installs the bundled script first.
     """
     if not HOOK_SCRIPT.exists():
-        return
+        _install_bundled_hook()
+        if not HOOK_SCRIPT.exists():
+            return
 
     hook_command = f"bash {HOOK_SCRIPT}"
 
