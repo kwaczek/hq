@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-04-07)
 Phase: 04
 Plan: Not started
 Status: Executing Phase 04
-Last activity: 2026-06-10 - Completed quick task 260610-996: Fix bug #12: register Notification hook for WAITING state and bundle status-hook.sh as package data
+Last activity: 2026-06-11 - Completed quick task 260611-dst: Fix bug #31: escape Rich markup in externally-sourced sidebar strings
 
 Progress: [░░░░░░░░░░] 0%
 
@@ -94,6 +94,7 @@ None yet.
 | 260409-mme | Fix sidebar CPU usage — unconditional 10Hz re-render causing 22-45% CPU per process | 2026-04-09 | ab063c5 | [260409-mme-fix-sidebar-cpu-usage-unconditional-10hz](./quick/260409-mme-fix-sidebar-cpu-usage-unconditional-10hz/) |
 | 260417-c3r | Fix bug #28: dead sessions stuck in grace period countdown | 2026-04-17 | def6e9c | [260417-c3r-fix-bug-28-dead-sessions-stuck-in-grace-](./quick/260417-c3r-fix-bug-28-dead-sessions-stuck-in-grace-/) |
 | 260610-996 | Fix bug #12: register Notification hook for WAITING state and bundle status-hook.sh as package data | 2026-06-10 | 91e1272 | [260610-996-fix-bug-12-register-notification-hook-fo](./quick/260610-996-fix-bug-12-register-notification-hook-fo/) |
+| 260611-dst | Fix bug #31: escape Rich markup in externally-sourced sidebar strings | 2026-06-11 | 3095f08 | [260611-dst-fix-bug-31-escape-rich-markup-in-externa](./quick/260611-dst-fix-bug-31-escape-rich-markup-in-externa/) |
 
 ## Session Continuity
 
