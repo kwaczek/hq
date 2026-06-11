@@ -4136,3 +4136,166 @@ class TestTmuxBindingsNoSyntaxError:
             for key in ("C-f", "C-]"):
                 _sp.run(["tmux", "unbind-key", "-n", key],
                         stdout=_sp.DEVNULL, stderr=_sp.DEVNULL, timeout=2)
+
+
+# ---------------------------------------------------------------------------
+# Bug #31: Rich markup injection from external strings
+# ---------------------------------------------------------------------------
+
+
+class TestSidebarMarkupSafety:
+    """Ensure externally-sourced strings (project names, session labels,
+    rename buffers, browser entries, profile names) do not raise MarkupError
+    or silently suppress literal bracket text when rendered."""
+
+    def _parse_markup(self, markup: str) -> str:
+        """Parse markup string via Rich Text; raises MarkupError on invalid tags."""
+        from rich.text import Text
+        return Text.from_markup(markup).plain
+
+    def _render_sidebar_plain(self, profile: Profile, state: SidebarState) -> str:
+        """Render sidebar through Rich Console and return plain output (no ANSI)."""
+        console = Console(
+            file=io.StringIO(),
+            width=80,
+            force_terminal=False,
+            no_color=True,
+            highlight=False,
+        )
+        renderable = render_sidebar(profile, state)
+        console.print(renderable)
+        return console.file.getvalue()
+
+    # --- project name in PROJECT_LIST ---
+
+    def test_project_name_with_brackets_does_not_raise_in_project_list(self) -> None:
+        """A project named '[config]' must render without MarkupError."""
+        profile = _make_profile(
+            projects=[{"name": "[config]", "path": "config"}],
+        )
+        state = SidebarState(mode=SidebarMode.PROJECT_LIST)
+        # Should not raise rich.markup.MarkupError
+        output = self._render_sidebar_plain(profile, state)
+        assert "[config]" in output
+
+    def test_project_name_with_closing_tag_does_not_raise(self) -> None:
+        """A project named '[/bold]my-proj' must render without MarkupError."""
+        profile = _make_profile(
+            projects=[{"name": "[/bold]my-proj", "path": "p"}],
+        )
+        state = SidebarState(mode=SidebarMode.PROJECT_LIST)
+        output = self._render_sidebar_plain(profile, state)
+        assert "[/bold]my-proj" in output
+
+    # --- project name in PROJECT_MENU ---
+
+    def test_project_name_with_brackets_does_not_raise_in_project_menu(self) -> None:
+        """A project named '[config]' renders safely in PROJECT_MENU mode."""
+        profile = _make_profile(
+            projects=[{"name": "[config]", "path": "config"}],
+        )
+        state = SidebarState(mode=SidebarMode.PROJECT_MENU)
+        output = self._render_sidebar_plain(profile, state)
+        assert "[config]" in output
+
+    # --- session label in session node ---
+
+    def test_session_label_with_brackets_does_not_raise(self) -> None:
+        """A session label containing '[/]' renders literally without MarkupError."""
+        import subprocess as _sp
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}],
+        )
+        state = SidebarState(
+            mode=SidebarMode.PROJECT_LIST,
+            active_windows={"myprof/myproj/1": "myproj"},
+            session_labels={"myprof/myproj/1": "[/]fix-auth"},
+        )
+        # Render using multi_mode=False path (single profile render_sidebar)
+        output = self._render_sidebar_plain(profile, state)
+        assert "[/]fix-auth" in output
+
+    # --- rename_buffer in RENAME_INPUT overlay ---
+
+    def test_rename_buffer_with_open_bracket_does_not_raise(self) -> None:
+        """A rename buffer containing '[' does not cause MarkupError."""
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}],
+        )
+        state = SidebarState(
+            mode=SidebarMode.RENAME_INPUT,
+            rename_target="project:0",
+            rename_buffer="[wip",
+        )
+        output = self._render_sidebar_plain(profile, state)
+        assert "[wip" in output
+
+    def test_rename_buffer_with_closing_tag_does_not_raise(self) -> None:
+        """A rename buffer '[/bold]' does not raise MarkupError."""
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}],
+        )
+        state = SidebarState(
+            mode=SidebarMode.RENAME_INPUT,
+            rename_target="session:myprof/myproj/1",
+            rename_buffer="[/bold]",
+            active_windows={"myprof/myproj/1": "myproj"},
+        )
+        output = self._render_sidebar_plain(profile, state)
+        assert "[/bold]" in output
+
+    # --- folder-browser entry in ADD_PROJECT ---
+
+    def test_browser_entry_with_brackets_does_not_raise(self) -> None:
+        """A directory named '[dir]' in the browser renders without MarkupError."""
+        profile = _make_profile(root="/tmp/test")
+        state = SidebarState(
+            mode=SidebarMode.ADD_PROJECT,
+            browser_path=Path("/tmp/test"),
+            browser_entries=["[dir]", "normal-dir"],
+        )
+        output = self._render_sidebar_plain(profile, state)
+        assert "[dir]" in output
+
+    # --- profile name in profile header ---
+
+    def test_profile_name_with_brackets_in_header_does_not_raise(self) -> None:
+        """A profile named '[x]' renders without MarkupError in the tree header."""
+        profile = _make_profile(
+            name="[x]",
+            projects=[{"name": "proj", "path": "proj"}],
+        )
+        state = SidebarState(mode=SidebarMode.PROJECT_LIST)
+        output = self._render_sidebar_plain(profile, state)
+        assert "[x]" in output
+
+    # --- CONFIRM_DELETE session label ---
+
+    def test_confirm_delete_session_label_with_brackets_does_not_raise(self) -> None:
+        """Session label '[/]' in CONFIRM_DELETE prompt renders without MarkupError."""
+        profile = _make_profile(
+            projects=[{"name": "myproj", "path": "myproj"}],
+        )
+        wname = "myprof/myproj/1"
+        state = SidebarState(
+            mode=SidebarMode.CONFIRM_DELETE,
+            delete_target=f"session:{wname}",
+            session_labels={wname: "[/]fix-auth"},
+            active_windows={wname: "myproj"},
+        )
+        output = self._render_sidebar_plain(profile, state)
+        assert "[/]fix-auth" in output
+
+    # --- CONFIRM_DELETE project name ---
+
+    def test_confirm_delete_project_name_with_brackets_does_not_raise(self) -> None:
+        """Project named '[config]' in CONFIRM_DELETE renders without MarkupError."""
+        profile = _make_profile(
+            projects=[{"name": "[config]", "path": "config"}],
+        )
+        state = SidebarState(
+            mode=SidebarMode.CONFIRM_DELETE,
+            delete_target="project:0",
+        )
+        output = self._render_sidebar_plain(profile, state)
+        assert "[config]" in output
