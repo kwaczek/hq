@@ -1438,6 +1438,8 @@ def handle_key(
                             proj = next((p for p in profile.projects if p.name == pname), None)
                             if proj:
                                 abs_path = Path(profile.root) / proj.path
+                                # Capture recorded agent type BEFORE popping it
+                                resumed_agent = state.window_agent_types.get(wname)
                                 # Remove the dead session state
                                 del state.dead_since[wname]
                                 del state.active_windows[wname]
@@ -1447,9 +1449,10 @@ def handle_key(
                                 # Try to resume the dead session by matching its ID
                                 session_info = _find_session_for_window(wname, str(abs_path))
                                 if session_info:
-                                    _launch_resume_session(state, proj, abs_path, session_info, tmux_session, profile)
+                                    _launch_resume_session(state, proj, abs_path, session_info, tmux_session, profile, agent_name=resumed_agent)
                                 else:
-                                    _launch_new_session(state, proj, abs_path, tmux_session, profile)
+                                    _launch_new_session(state, proj, abs_path, tmux_session, profile,
+                                                        agent_command=_get_agent_command(profile, resumed_agent) if resumed_agent else None)
                                 _focus_right_pane()
                     else:
                         # Enter on a live session -> switch tmux window
@@ -1712,7 +1715,7 @@ def handle_key(
                     proj = profile.projects[state.project_index]
                     abs_path = Path(profile.root) / proj.path
                     info = sessions[state.resume_index]
-                    _launch_resume_session(state, proj, abs_path, info, tmux_session, profile)
+                    _launch_resume_session(state, proj, abs_path, info, tmux_session, profile, agent_name="claude")
                     _focus_right_pane()
                     # Auto-focus: navigate to resumed session
                     state.nav_level = 1
@@ -1878,6 +1881,8 @@ def _handle_key_multi(
                             proj = next((p for p in prof.projects if p.name == pname), None)
                             if proj:
                                 abs_path = Path(prof.root) / proj.path
+                                # Capture recorded agent type BEFORE popping it
+                                resumed_agent = state.window_agent_types.get(wkey)
                                 del state.dead_since[wkey]
                                 del state.active_windows[wkey]
                                 state.window_agent_types.pop(wkey, None)
@@ -1887,9 +1892,10 @@ def _handle_key_multi(
                                 # Try to resume the dead session by matching its ID
                                 session_info = _find_session_for_window(real_wname, str(abs_path))
                                 if session_info:
-                                    _launch_resume_session(state, proj, abs_path, session_info, ts, prof)
+                                    _launch_resume_session(state, proj, abs_path, session_info, ts, prof, agent_name=resumed_agent)
                                 else:
-                                    _launch_new_session(state, proj, abs_path, ts, prof)
+                                    _launch_new_session(state, proj, abs_path, ts, prof,
+                                                        agent_command=_get_agent_command(prof, resumed_agent) if resumed_agent else None)
                                 # Re-key the bare window name with the profile
                                 # prefix so the session stays visible in the
                                 # --all tree and gets status-polled (bug #39)
@@ -2047,7 +2053,7 @@ def _handle_key_multi(
                     abs_path = Path(active_prof.root) / proj.path
                     info = sessions[state.resume_index]
                     ts = _get_tmux_session_for_profile(active_prof)
-                    _launch_resume_session(state, proj, abs_path, info, ts, active_prof)
+                    _launch_resume_session(state, proj, abs_path, info, ts, active_prof, agent_name="claude")
                     _rekey_new_window(state, active_prof)
                     state.mode = SidebarMode.PROJECT_LIST
 
@@ -2244,16 +2250,19 @@ def _launch_resume_session(
     info: SessionInfo,
     tmux_session: object | None,
     profile: Profile,
+    agent_name: str | None = None,
 ) -> None:
     """Launch a resume session in a tmux window.
 
-    For Claude: uses --resume {session_id}.
-    For Codex: uses codex resume --last (Codex has no JSONL session IDs).
+    Selects the agent by ``agent_name`` (the window's recorded agent type, or
+    'claude' for sessions discovered from Claude JSONL). Claude uses
+    ``--resume {session_id}``; Codex uses ``codex resume --last`` (no JSONL
+    session id exists for Codex sessions).
     """
     if tmux_session is None:
         return
-    agent_cmd = _get_agent_command(profile)
-    if "codex" in agent_cmd:
+    agent_cmd = _get_agent_command(profile, agent_name)
+    if agent_name == "codex" or agent_cmd.strip().split()[0] == "codex":
         resume_cmd = "codex resume --last"
     else:
         # Build resume command: append --resume {session_id} to the base command
@@ -2268,7 +2277,8 @@ def _launch_resume_session(
         )
         win.active_pane.send_keys(resume_cmd, enter=True)
         state.active_windows[window_name] = proj.name  # type: ignore[attr-defined]
-        state.window_agent_types[window_name] = agent_cmd.strip().split()[0]
+        # Record canonical name when known; fall back to first token of resolved command.
+        state.window_agent_types[window_name] = agent_name if agent_name is not None else agent_cmd.strip().split()[0]
         _set_active_tmux_window(state, window_name)
         win.select()  # auto-focus the resumed session in the right panel
     except Exception:
