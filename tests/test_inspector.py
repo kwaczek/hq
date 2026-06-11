@@ -406,7 +406,7 @@ class TestResolveProjectPath:
             ]
         )
 
-        with patch("hq.inspector.load_config", return_value=config):
+        with patch("hq.inspector.load_config_or_exit", return_value=config):
             result = _resolve_project_path("my-app")
 
         assert result == str(project_dir)
@@ -420,7 +420,7 @@ class TestResolveProjectPath:
         project_dir.mkdir()
 
         config = HQConfig(profiles=[])
-        with patch("hq.inspector.load_config", return_value=config):
+        with patch("hq.inspector.load_config_or_exit", return_value=config):
             result = _resolve_project_path(str(project_dir))
 
         assert result == str(project_dir)
@@ -433,7 +433,7 @@ class TestResolveProjectPath:
         nonexistent = str(tmp_path / "does-not-exist")
         config = HQConfig(profiles=[])
 
-        with patch("hq.inspector.load_config", return_value=config):
+        with patch("hq.inspector.load_config_or_exit", return_value=config):
             with pytest.raises(ValueError):
                 _resolve_project_path(nonexistent)
 

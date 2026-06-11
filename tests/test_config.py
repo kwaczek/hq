@@ -106,3 +106,38 @@ class TestSaveConfig:
         assert config_path.exists()
         content = config_path.read_text()
         assert "schema_version: 1" in content
+
+
+class TestCLIBoundary:
+    def test_load_config_or_exit_clean_exit(self, tmp_path, capsys):
+        """load_config_or_exit converts ConfigError to SystemExit(1) at CLI boundaries."""
+        from hq.config import load_config_or_exit
+
+        config_path = tmp_path / "config.yaml"
+        config_path.write_text("schema_version: not_a_number\n")
+
+        with pytest.raises(SystemExit) as exc_info:
+            load_config_or_exit(config_path)
+
+        assert exc_info.value.code == 1
+        captured = capsys.readouterr()
+        assert "Config error" in captured.err
+
+
+class TestSidebarSurvival:
+    def test_sidebar_reload_survives_invalid_config(self, tmp_path):
+        """Sidebar reload pattern: except Exception catches ConfigError so TUI loop survives.
+
+        This is the crux of the bug fix — ConfigError is an Exception subclass,
+        so the sidebar's existing `except Exception` guards catch it without change.
+        """
+        bad_path = tmp_path / "config.yaml"
+        bad_path.write_text("schema_version: not_a_number\n")
+
+        def _reload():
+            try:
+                return load_config(bad_path)
+            except Exception:
+                return "fallback"
+
+        assert _reload() == "fallback"

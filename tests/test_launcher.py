@@ -28,7 +28,7 @@ def test_launch_profile_missing_profile_exits() -> None:
     mock_config.profiles = []
 
     with patch("hq.launcher.run_doctor_gate", return_value=True), \
-         patch("hq.launcher.load_config", return_value=mock_config), \
+         patch("hq.launcher.load_config_or_exit", return_value=mock_config), \
          patch("hq.launcher.find_profile", return_value=None):
         with pytest.raises(SystemExit) as exc_info:
             launcher_mod.launch_profile("NONEXISTENT")
@@ -44,7 +44,7 @@ def test_launch_profile_calls_iterm2_run_until_complete_when_no_instance() -> No
     mock_config = MagicMock()
 
     with patch("hq.launcher.run_doctor_gate", return_value=True), \
-         patch("hq.launcher.load_config", return_value=mock_config), \
+         patch("hq.launcher.load_config_or_exit", return_value=mock_config), \
          patch("hq.launcher.find_profile", return_value=mock_profile), \
          patch("hq.launcher.is_instance_running", return_value=False), \
          patch.object(iterm2, "run_until_complete") as mock_run:
@@ -64,7 +64,7 @@ def test_launch_profile_focuses_existing_when_instance_running() -> None:
     mock_config = MagicMock()
 
     with patch("hq.launcher.run_doctor_gate", return_value=True), \
-         patch("hq.launcher.load_config", return_value=mock_config), \
+         patch("hq.launcher.load_config_or_exit", return_value=mock_config), \
          patch("hq.launcher.find_profile", return_value=mock_profile), \
          patch("hq.launcher.is_instance_running", return_value=True), \
          patch.object(iterm2, "run_until_complete") as mock_run:
@@ -83,7 +83,7 @@ def test_launch_picker_no_profiles_exits() -> None:
     mock_config = MagicMock()
     mock_config.profiles = []
 
-    with patch("hq.launcher.load_config", return_value=mock_config):
+    with patch("hq.launcher.load_config_or_exit", return_value=mock_config):
         with pytest.raises(SystemExit) as exc_info:
             launcher_mod.launch_picker()
     assert exc_info.value.code == 0
@@ -100,7 +100,7 @@ def test_launch_picker_selects_by_number() -> None:
     mock_config = MagicMock()
     mock_config.profiles = [mock_profile]
 
-    with patch("hq.launcher.load_config", return_value=mock_config), \
+    with patch("hq.launcher.load_config_or_exit", return_value=mock_config), \
          patch("hq.launcher.Prompt.ask", return_value="1"), \
          patch("hq.launcher.launch_profile") as mock_launch:
         launcher_mod.launch_picker()
@@ -119,7 +119,7 @@ def test_launch_picker_selects_by_name() -> None:
     mock_config = MagicMock()
     mock_config.profiles = [mock_profile]
 
-    with patch("hq.launcher.load_config", return_value=mock_config), \
+    with patch("hq.launcher.load_config_or_exit", return_value=mock_config), \
          patch("hq.launcher.Prompt.ask", return_value="personal"), \
          patch("hq.launcher.launch_profile") as mock_launch:
         launcher_mod.launch_picker()
@@ -138,7 +138,7 @@ def test_launch_picker_invalid_choice_exits() -> None:
     mock_config = MagicMock()
     mock_config.profiles = [mock_profile]
 
-    with patch("hq.launcher.load_config", return_value=mock_config), \
+    with patch("hq.launcher.load_config_or_exit", return_value=mock_config), \
          patch("hq.launcher.Prompt.ask", return_value="99"):
         with pytest.raises(SystemExit) as exc_info:
             launcher_mod.launch_picker()
@@ -214,7 +214,7 @@ def test_launch_profile_reattaches_when_tmux_session_exists() -> None:
     mock_config = MagicMock()
 
     with patch("hq.launcher.run_doctor_gate", return_value=True), \
-         patch("hq.launcher.load_config", return_value=mock_config), \
+         patch("hq.launcher.load_config_or_exit", return_value=mock_config), \
          patch("hq.launcher.find_profile", return_value=mock_profile), \
          patch("hq.launcher.is_instance_running", return_value=False), \
          patch("hq.launcher.detect_existing_tmux_session", return_value=True), \
@@ -234,7 +234,7 @@ def test_launch_profile_fresh_launch_when_no_tmux_session() -> None:
     mock_config = MagicMock()
 
     with patch("hq.launcher.run_doctor_gate", return_value=True), \
-         patch("hq.launcher.load_config", return_value=mock_config), \
+         patch("hq.launcher.load_config_or_exit", return_value=mock_config), \
          patch("hq.launcher.find_profile", return_value=mock_profile), \
          patch("hq.launcher.is_instance_running", return_value=False), \
          patch("hq.launcher.detect_existing_tmux_session", return_value=False), \
@@ -281,7 +281,7 @@ def test_stop_profile_kills_child_processes_and_session() -> None:
     mock_server = MagicMock()
     mock_server.sessions.filter.return_value = [mock_session]
 
-    with patch("hq.launcher.load_config", return_value=mock_config), \
+    with patch("hq.launcher.load_config_or_exit", return_value=mock_config), \
          patch("hq.launcher.find_profile", return_value=mock_profile), \
          patch("libtmux.Server", return_value=mock_server), \
          patch("psutil.Process", return_value=mock_proc), \
@@ -299,7 +299,7 @@ def test_stop_profile_raises_value_error_when_profile_not_found() -> None:
     """stop_profile raises ValueError when profile is not in config."""
     mock_config = MagicMock()
 
-    with patch("hq.launcher.load_config", return_value=mock_config), \
+    with patch("hq.launcher.load_config_or_exit", return_value=mock_config), \
          patch("hq.launcher.find_profile", return_value=None):
         with pytest.raises(ValueError, match="not found"):
             launcher_mod.stop_profile("NONEXISTENT")
@@ -314,7 +314,7 @@ def test_stop_profile_raises_value_error_when_no_tmux_session() -> None:
     mock_server = MagicMock()
     mock_server.sessions.filter.return_value = []
 
-    with patch("hq.launcher.load_config", return_value=mock_config), \
+    with patch("hq.launcher.load_config_or_exit", return_value=mock_config), \
          patch("hq.launcher.find_profile", return_value=mock_profile), \
          patch("libtmux.Server", return_value=mock_server):
         with pytest.raises(ValueError, match="No running session"):
@@ -336,7 +336,7 @@ def test_stop_profile_handles_no_such_process_gracefully() -> None:
     mock_server = MagicMock()
     mock_server.sessions.filter.return_value = [mock_session]
 
-    with patch("hq.launcher.load_config", return_value=mock_config), \
+    with patch("hq.launcher.load_config_or_exit", return_value=mock_config), \
          patch("hq.launcher.find_profile", return_value=mock_profile), \
          patch("libtmux.Server", return_value=mock_server), \
          patch("psutil.Process", return_value=mock_proc), \
