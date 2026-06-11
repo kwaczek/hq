@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 # they are heavy macOS-only dependencies not needed during module import.
 from hq.config import find_profile, load_config
 from hq.sidebar import rich_color
-from hq.state import clear_pid, is_instance_running, run_doctor_gate, write_pid
+from hq.state import clear_pid, is_instance_running, run_doctor_gate
 from rich.console import Console
 from rich.prompt import Prompt
 
@@ -247,21 +247,21 @@ def launch_profile(profile_name: str) -> None:
                 # PID exists but matching window not found — stale PID, proceed with launch
                 clear_pid(profile.name)
                 await _create_hq_window(connection, profile)
-                write_pid(profile.name)
             # If focused, exit — existing window is now active
+            # NOTE: write_pid is NOT called here — the sidebar process (hq _sidebar)
+            # writes its own PID in run_sidebar so the recorded PID is the long-lived
+            # sidebar process, not this short-lived CLI launcher.
 
         iterm2.run_until_complete(_try_focus, True)
     else:
         # Check for surviving tmux session (D-14)
         if detect_existing_tmux_session(profile.name):
             async def _reattach(connection: iterm2.Connection) -> None:
-                write_pid(profile.name)
                 await _reattach_hq_window(connection, profile)
             iterm2.run_until_complete(_reattach, True)
         else:
             # Fresh launch (D-16)
             async def _launch(connection: iterm2.Connection) -> None:
-                write_pid(profile.name)
                 await _create_hq_window(connection, profile)
             iterm2.run_until_complete(_launch, True)
 

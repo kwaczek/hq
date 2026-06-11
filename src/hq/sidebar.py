@@ -29,6 +29,7 @@ from hq.config import add_project, find_profile, load_config, save_config
 from hq.models import Profile, Project
 from hq.naming import collect_ai_names, is_pending, load_session_labels, request_ai_name, save_session_labels
 from hq.sessions import SessionInfo, list_sessions, project_claude_dir
+from hq.state import clear_pid, write_pid
 from hq.status import AgentStatus, BADGE, CODEX_BADGE, StatusPoller, ensure_status_hooks, get_other_profile_summaries
 
 # Rich has no named "orange" — map to RGB per UI-SPEC
@@ -2504,6 +2505,12 @@ def run_sidebar(profile: Profile, *, all_profiles: list[Profile] | None = None) 
         # processes (one per profile) never overwrite each other's data.
         state.profile_name = profile.name
 
+    # PID lifecycle (D-09): the long-lived sidebar process owns the PID file.
+    # Write our own PID now so is_instance_running detects us correctly.
+    # The finally block clears it on exit so stale files are not left behind.
+    pid_key = "__ALL__" if all_profiles is not None else profile.name
+    write_pid(pid_key)
+
     # Connect to libtmux lazily (Pitfall 1: retry if tmux session not yet ready)
     tmux_session = None
     try:
@@ -2701,6 +2708,9 @@ def run_sidebar(profile: Profile, *, all_profiles: list[Profile] | None = None) 
                     state._dirty = False
     finally:
         termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
+        # Clear PID file first so is_instance_running returns False immediately
+        # after the sidebar exits, even if subsequent cleanup raises.
+        clear_pid(pid_key)
         # Clean up this profile's FIFO, then unbind tmux keys only if no
         # other sidebar is still running (checked inside _unregister).
         _cleanup_fastjump_fifo(fifo_fd, _fifo_profile)

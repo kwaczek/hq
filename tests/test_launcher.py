@@ -47,7 +47,6 @@ def test_launch_profile_calls_iterm2_run_until_complete_when_no_instance() -> No
          patch("hq.launcher.load_config", return_value=mock_config), \
          patch("hq.launcher.find_profile", return_value=mock_profile), \
          patch("hq.launcher.is_instance_running", return_value=False), \
-         patch("hq.launcher.write_pid"), \
          patch.object(iterm2, "run_until_complete") as mock_run:
         launcher_mod.launch_profile("TESTPROF")
 
@@ -219,7 +218,6 @@ def test_launch_profile_reattaches_when_tmux_session_exists() -> None:
          patch("hq.launcher.find_profile", return_value=mock_profile), \
          patch("hq.launcher.is_instance_running", return_value=False), \
          patch("hq.launcher.detect_existing_tmux_session", return_value=True), \
-         patch("hq.launcher.write_pid"), \
          patch.object(iterm2, "run_until_complete") as mock_run:
         launcher_mod.launch_profile("TESTPROF")
 
@@ -240,7 +238,6 @@ def test_launch_profile_fresh_launch_when_no_tmux_session() -> None:
          patch("hq.launcher.find_profile", return_value=mock_profile), \
          patch("hq.launcher.is_instance_running", return_value=False), \
          patch("hq.launcher.detect_existing_tmux_session", return_value=False), \
-         patch("hq.launcher.write_pid"), \
          patch.object(iterm2, "run_until_complete") as mock_run:
         launcher_mod.launch_profile("TESTPROF")
 
