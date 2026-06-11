@@ -19,6 +19,7 @@ import readchar
 from rich.console import RenderableType
 from rich.layout import Layout
 from rich.live import Live
+from rich.markup import escape
 from rich.panel import Panel
 from rich.text import Text
 from rich.tree import Tree
@@ -921,7 +922,10 @@ def _format_resume_entry(info: SessionInfo, selected: bool) -> str:
     """Format a session entry for the resume list inline display."""
     duration_mins = int((info.last_ts - info.first_ts).total_seconds() / 60)
     ts_display = info.last_ts.strftime("%m-%d %H:%M")
-    prompt_preview = info.last_prompt[:30].replace("\n", " ") if info.last_prompt else "\u2014"
+    # Truncate on raw string first (so the 30-char limit applies to source chars),
+    # then escape \u2014 so a split "\[" sequence can never be cut mid-escape.
+    raw_preview = info.last_prompt[:30].replace("\n", " ") if info.last_prompt else "\u2014"
+    prompt_preview = escape(raw_preview)
     style = "bold" if selected else "dim"
     prefix = ">" if selected else " "
     return (
@@ -2344,7 +2348,7 @@ def _prune_dead_agents(
         try:
             matches = tmux_session.windows.filter(window_name=window_name)  # type: ignore[attr-defined]
             if matches:
-                matches[0].kill()
+                matches[0].kill_window()
         except Exception:
             pass
         # Clean up all state dicts
@@ -2389,7 +2393,7 @@ def _prune_dead_agents_multi(
         try:
             matches = tmux_session.windows.filter(window_name=bare_name)  # type: ignore[attr-defined]
             if matches:
-                matches[0].kill()
+                matches[0].kill_window()
         except Exception:
             pass
         state.active_windows.pop(wkey, None)

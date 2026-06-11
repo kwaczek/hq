@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from rich.markup import escape
+
 CLAUDE_PROJECTS_DIR = Path.home() / ".claude" / "projects"
 
 _TS_FORMAT_UTC = "%Y-%m-%dT%H:%M:%S.%fZ"
@@ -116,9 +118,9 @@ def format_session_entry(info: SessionInfo, selected: bool) -> str:
     duration_mins = int((info.last_ts - info.first_ts).total_seconds() / 60)
     ts_display = info.last_ts.strftime("%m-%d %H:%M")
     if info.last_prompt:
-        prompt_preview = info.last_prompt[:30].replace("\n", " ")
+        prompt_preview = escape(info.last_prompt[:30].replace("\n", " "))
     else:
-        prompt_preview = "\u2014"  # em dash
+        prompt_preview = escape("\u2014")  # em dash
 
     style = "bold" if selected else "dim"
     prefix = ">" if selected else " "

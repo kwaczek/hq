@@ -319,3 +319,62 @@ class TestFormatSessionEntry:
         assert "\n" not in result
 
 
+class TestFormatSessionEntryMarkupSafety:
+    """Bug #31: externally-sourced strings must not inject Rich markup."""
+
+    def _make_session(self, last_prompt: str):
+        from hq.sessions import SessionInfo
+        return SessionInfo(
+            session_id="test-id",
+            first_ts=datetime(2026, 4, 7, 14, 0, 0),
+            last_ts=datetime(2026, 4, 7, 14, 5, 0),
+            user_msg_count=1,
+            last_prompt=last_prompt,
+        )
+
+    def _render_text(self, markup: str) -> str:
+        """Parse markup to a Rich Text object and return its plain string value.
+
+        Uses Text.from_markup which raises MarkupError on invalid tags, and
+        whose .plain attribute gives the unescaped literal characters — so
+        \\[config] in markup becomes [config] in plain.
+        """
+        from rich.text import Text
+        return Text.from_markup(markup).plain
+
+    def _render_console(self, markup: str) -> str:
+        """Render markup through a no-ANSI Console for crash detection."""
+        import io
+        from rich.console import Console
+        console = Console(file=io.StringIO(), width=80, force_terminal=False, no_color=True)
+        console.print(markup)
+        return console.file.getvalue()  # type: ignore[attr-defined]
+
+    def test_closing_tag_in_prompt_does_not_raise(self):
+        """last_prompt containing '[/]' must not raise MarkupError."""
+        from hq.sessions import format_session_entry
+        info = self._make_session("fix [/] bug")
+        result = format_session_entry(info, selected=False)
+        # Parsing through Text.from_markup must not raise MarkupError
+        plain = self._render_text(result)
+        assert plain  # something was rendered
+
+    def test_unrecognised_tag_in_prompt_renders_literally(self):
+        """last_prompt containing '[config]' must appear literally in rendered output."""
+        from hq.sessions import format_session_entry
+        info = self._make_session("[config] thing")
+        result = format_session_entry(info, selected=False)
+        # Text.from_markup plain value must contain the literal bracket text
+        plain = self._render_text(result)
+        assert "[config]" in plain
+
+    def test_style_tags_remain_functional(self):
+        """Structural Bold/dim style tags must still be present (not escaped)."""
+        from hq.sessions import format_session_entry
+        info = self._make_session("plain text")
+        result_selected = format_session_entry(info, selected=True)
+        result_unselected = format_session_entry(info, selected=False)
+        assert "[bold]" in result_selected
+        assert "[dim]" in result_unselected
+
+
