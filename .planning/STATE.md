@@ -3,9 +3,9 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-stopped_at: "Completed quick-260408-em1: AI session naming via background claude -p"
-last_updated: "2026-04-08T08:38:00.000Z"
-last_activity: "2026-04-08 - Completed quick task 260408-em1: AI session naming via background claude -p"
+stopped_at: "Completed quick-260611-em5: Fix bug #38: ConfigError instead of SystemExit in load_config"
+last_updated: "2026-06-11T08:38:28.312Z"
+last_activity: "2026-06-11 - Completed quick task 260611-e9l: Fix bug #32: single-instance detection records wrong PID"
 progress:
   total_phases: 4
   completed_phases: 4
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-04-07)
 Phase: 04
 Plan: Not started
 Status: Executing Phase 04
-Last activity: 2026-06-11 - Completed quick task 260611-e9l: Fix bug #32: single-instance detection records wrong PID
+Last activity: 2026-06-11 - Completed quick task 260611-em5: Fix bug #38: ConfigError instead of SystemExit in load_config
 
 Progress: [░░░░░░░░░░] 0%
 
@@ -66,6 +66,7 @@ Recent decisions affecting current work:
 - Architecture revised 2026-04-07: switched from iTerm2 tabs/windows to split-pane sidebar+tmux model
 - tmux added as core dependency (libtmux for programmatic control from sidebar)
 - [Phase quick-260408-b55]: Used sentinel tuple in _build_flat_items for navigable non-project rows
+- [Phase quick-260611-em5]: load_config raises ConfigError (Exception subclass) never SystemExit so sidebar except Exception guards catch config failures without killing TUI
 
 ### Roadmap Evolution
 
@@ -96,9 +97,10 @@ None yet.
 | 260610-996 | Fix bug #12: register Notification hook for WAITING state and bundle status-hook.sh as package data | 2026-06-10 | 91e1272 | [260610-996-fix-bug-12-register-notification-hook-fo](./quick/260610-996-fix-bug-12-register-notification-hook-fo/) |
 | 260611-dst | Fix bug #31: escape Rich markup in externally-sourced sidebar strings | 2026-06-11 | 3095f08 | [260611-dst-fix-bug-31-escape-rich-markup-in-externa](./quick/260611-dst-fix-bug-31-escape-rich-markup-in-externa/) |
 | 260611-e9l | Fix bug #32: single-instance detection records wrong PID | 2026-06-11 | f200aee | [260611-e9l-fix-bug-32-single-instance-detection-rec](./quick/260611-e9l-fix-bug-32-single-instance-detection-rec/) |
+| 260611-em5 | Fix bug #38: ConfigError instead of SystemExit in load_config | 2026-06-11 | bd4b3cf | [260611-em5-fix-bug-38-configerror-instead-of-system](./quick/260611-em5-fix-bug-38-configerror-instead-of-system/) |
 
 ## Session Continuity
 
-Last session: 2026-04-08T08:38:00.000Z
-Stopped at: Completed quick-260408-em1: AI session naming via background claude -p
+Last session: 2026-06-11T08:38:15.013Z
+Stopped at: Completed quick-260611-em5: Fix bug #38: ConfigError instead of SystemExit in load_config
 Resume file: None
