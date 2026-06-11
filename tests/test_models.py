@@ -58,6 +58,31 @@ class TestProfileModel:
         p = Profile(name="MyProfile", root="/tmp", color="cyan")
         assert p.name == "MYPROFILE"
 
+    def test_profile_name_with_space_raises(self):
+        from hq.models import Profile
+
+        with pytest.raises(ValidationError, match="letters, digits"):
+            Profile(name="MY WORK", root="/tmp", color="blue")
+
+    def test_profile_name_with_shell_metacharacters_raises(self):
+        from hq.models import Profile
+
+        for bad in ["A;B", "A$(x)", 'A"B', "A'B", "A:B", "A.B", "A/B"]:
+            with pytest.raises(ValidationError):
+                Profile(name=bad, root="/tmp", color="blue")
+
+    def test_profile_name_empty_raises(self):
+        from hq.models import Profile
+
+        with pytest.raises(ValidationError):
+            Profile(name="", root="/tmp", color="blue")
+
+    def test_profile_name_underscore_and_dash_allowed(self):
+        from hq.models import Profile
+
+        p = Profile(name="my_side-projects2", root="/tmp", color="blue")
+        assert p.name == "MY_SIDE-PROJECTS2"
+
     def test_profile_color_valid_all_eight(self):
         from hq.models import Profile, PRESET_COLORS
 

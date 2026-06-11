@@ -1,5 +1,7 @@
 """Pydantic models for HQ configuration."""
 
+import re
+
 from pydantic import BaseModel, field_validator
 
 PRESET_COLORS: set[str] = {
@@ -32,7 +34,14 @@ class Profile(BaseModel):
     @field_validator("name", mode="before")
     @classmethod
     def uppercase_name(cls, v: str) -> str:
-        return v.upper()
+        # Profile names flow into tmux session names, shell commands, FIFO
+        # and label file paths — restrict to characters safe in all of them.
+        name = v.upper() if isinstance(v, str) else v
+        if not isinstance(name, str) or not re.fullmatch(r"[A-Z0-9_-]+", name):
+            raise ValueError(
+                "Profile name may only contain letters, digits, '_' and '-'"
+            )
+        return name
 
     @field_validator("color")
     @classmethod

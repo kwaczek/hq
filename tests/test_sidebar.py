@@ -4269,16 +4269,18 @@ class TestSidebarMarkupSafety:
     # --- profile name in profile header ---
 
     def test_profile_name_with_closing_tag_in_header_does_not_raise(self) -> None:
-        """A profile named '[/bold]myprof' renders without MarkupError.
+        """A profile named '[/BOLD]MYPROF' renders without MarkupError.
 
-        Note: Profile.name is uppercased by the model, so lowercase tag-like names
-        (e.g. '[x]') become '[X]' which Rich doesn't parse as markup. However, the
-        closing-tag pattern '[/bold]' becomes '[/BOLD]' which IS parsed by Rich and
-        can cause MarkupError. This test covers that real attack surface.
+        Profile name validation (#36) rejects brackets, so this can only arise
+        from a config that predates validation or was constructed without it.
+        The render path must stay safe regardless (defense in depth), so build
+        the Profile via model_construct to bypass validation.
         """
-        profile = _make_profile(
-            name="[/bold]myprof",
-            projects=[{"name": "proj", "path": "proj"}],
+        profile = Profile.model_construct(
+            name="[/BOLD]MYPROF",
+            root="/tmp/test",
+            color="blue",
+            projects=[Project(name="proj", path="proj")],
         )
         state = SidebarState(mode=SidebarMode.PROJECT_LIST)
         # Should not raise; literal '[/BOLD]MYPROF' must appear in output
