@@ -1971,7 +1971,7 @@ def _handle_key_multi(
                                 # Do not clear manual_labels here — the AI naming callback
                                 # will handle that only if a name successfully resolves.
                                 state.session_labels[wkey] = "naming..."
-                                request_ai_name(wkey, jsonl_path)
+                                request_ai_name(wkey, jsonl_path, state)
 
     elif state.mode == SidebarMode.RENAME_INPUT:
         active_prof = _get_active_profile()
