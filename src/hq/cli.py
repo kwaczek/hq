@@ -132,11 +132,11 @@ def _sidebar_cmd(
     all_profiles: Annotated[bool, typer.Option("--all", help="Show all profiles")] = False,
 ) -> None:
     """Internal: run the sidebar TUI for a profile. Called by the launcher."""
-    from hq.config import find_profile, load_config
+    from hq.config import find_profile, load_config_or_exit
     from hq.sidebar import run_sidebar
 
     if all_profiles:
-        config = load_config()
+        config = load_config_or_exit()
         if not config.profiles:
             console.print("[red]Error:[/] No profiles configured.")
             raise typer.Exit(1)
@@ -145,7 +145,7 @@ def _sidebar_cmd(
         if profile_name is None:
             console.print("[red]Error:[/] Profile name required (or use --all).")
             raise typer.Exit(1)
-        config = load_config()
+        config = load_config_or_exit()
         profile = find_profile(config, profile_name)
         if profile is None:
             console.print(f"[red]Error:[/] Profile {profile_name.upper()} not found.")

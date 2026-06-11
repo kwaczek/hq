@@ -16,10 +16,10 @@ def project_add(
     project_name: Annotated[str, typer.Argument(help="Project name (relative to profile root)")],
 ) -> None:
     """Register a project directory under a profile."""
-    from hq.config import add_project, find_profile, load_config, save_config
+    from hq.config import add_project, find_profile, load_config_or_exit, save_config
     from hq.models import Project
 
-    config = load_config()
+    config = load_config_or_exit()
     profile = find_profile(config, profile_name)
     if profile is None:
         console.print(f"[red]Error:[/] Profile {profile_name.upper()} not found.")
@@ -60,9 +60,9 @@ def project_rm(
     project_name: Annotated[str, typer.Argument(help="Project name to remove")],
 ) -> None:
     """Remove a registered project from a profile (config only — folder is not deleted)."""
-    from hq.config import find_profile, load_config, remove_project, save_config
+    from hq.config import find_profile, load_config_or_exit, remove_project, save_config
 
-    config = load_config()
+    config = load_config_or_exit()
     profile = find_profile(config, profile_name)
     if profile is None:
         console.print(f"[red]Error:[/] Profile {profile_name.upper()} not found.")
@@ -83,9 +83,9 @@ def project_list(
     profile_name: Annotated[str, typer.Argument(help="Profile name")],
 ) -> None:
     """List all projects registered under a profile."""
-    from hq.config import find_profile, load_config
+    from hq.config import find_profile, load_config_or_exit
 
-    config = load_config()
+    config = load_config_or_exit()
     profile = find_profile(config, profile_name)
     if profile is None:
         console.print(f"[red]Error:[/] Profile {profile_name.upper()} not found.")

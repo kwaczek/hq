@@ -31,7 +31,7 @@ def profile_add(
     """Create a new profile."""
     from pydantic import ValidationError
 
-    from hq.config import add_profile, load_config, save_config
+    from hq.config import add_profile, load_config_or_exit, save_config
     from hq.models import Profile
 
     # Validate root path exists
@@ -48,7 +48,7 @@ def profile_add(
             console.print(f"[red]Error:[/] {err['msg']}")
         raise typer.Exit(1)
 
-    config = load_config()
+    config = load_config_or_exit()
     try:
         add_profile(config, profile)
     except ValueError:
@@ -62,9 +62,9 @@ def profile_add(
 @profile_app.command("list")
 def profile_list() -> None:
     """List all configured profiles."""
-    from hq.config import load_config
+    from hq.config import load_config_or_exit
 
-    config = load_config()
+    config = load_config_or_exit()
     if not config.profiles:
         console.print(
             "No profiles configured. Run: hq profile add <NAME> --root <path> --color <color>"
@@ -95,7 +95,7 @@ def profile_edit(
     color: Annotated[Optional[str], typer.Option("--color", help="New color")] = None,
 ) -> None:
     """Edit an existing profile's root or color."""
-    from hq.config import load_config, save_config, update_profile
+    from hq.config import load_config_or_exit, save_config, update_profile
 
     if root is None and color is None:
         console.print("Provide at least one of --root or --color to update.")
@@ -109,7 +109,7 @@ def profile_edit(
             raise typer.Exit(1)
         root = str(resolved_root)
 
-    config = load_config()
+    config = load_config_or_exit()
     try:
         kwargs = {}
         if root is not None:
@@ -130,9 +130,9 @@ def profile_rm(
     name: Annotated[str, typer.Argument(help="Profile name to remove")],
 ) -> None:
     """Remove a profile and all its registered projects."""
-    from hq.config import find_profile, load_config, remove_profile, save_config
+    from hq.config import find_profile, load_config_or_exit, remove_profile, save_config
 
-    config = load_config()
+    config = load_config_or_exit()
     profile = find_profile(config, name)
     if profile is None:
         console.print(f"[red]Error:[/] Profile {name.upper()} not found.")

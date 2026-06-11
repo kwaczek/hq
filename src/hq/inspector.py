@@ -12,7 +12,7 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
-from hq.config import load_config
+from hq.config import load_config_or_exit
 
 console = Console()
 
@@ -296,7 +296,7 @@ def _resolve_project_path(project_arg: str) -> str:
     Per T-04-07: Path(project_arg).resolve() normalizes path traversal attempts.
     Existence is validated via is_dir() check.
     """
-    config = load_config()
+    config = load_config_or_exit()
 
     # 1. Try as a registered project name
     for profile in config.profiles:

@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 # Module-level imports for functions that need to be patchable in tests.
 # iterm2 and libtmux are kept as local imports inside async functions because
 # they are heavy macOS-only dependencies not needed during module import.
-from hq.config import find_profile, load_config
+from hq.config import find_profile, load_config, load_config_or_exit
 from hq.sidebar import rich_color
 from hq.state import clear_pid, is_instance_running, run_doctor_gate
 from rich.console import Console
@@ -174,7 +174,7 @@ def stop_profile(profile_name: str) -> None:
     import psutil
 
     # Verify profile exists in config
-    config = load_config()
+    config = load_config_or_exit()
     profile = find_profile(config, profile_name)
     if profile is None:
         raise ValueError(f"Profile {profile_name.upper()} not found")
@@ -232,7 +232,7 @@ def launch_profile(profile_name: str) -> None:
         )
         raise SystemExit(1)
 
-    config = load_config()
+    config = load_config_or_exit()
     profile = find_profile(config, profile_name)
     if profile is None:
         Console().print(f"[red]Error:[/] Profile {profile_name.upper()} not found.")
@@ -277,7 +277,7 @@ def launch_all_profiles() -> None:
         )
         raise SystemExit(1)
 
-    config = load_config()
+    config = load_config_or_exit()
     if not config.profiles:
         Console().print("No profiles configured.")
         raise SystemExit(0)
@@ -347,7 +347,7 @@ def launch_picker() -> None:
     When 2+ profiles exist, option "0" launches all profiles in one window.
     """
     console = Console()
-    config = load_config()
+    config = load_config_or_exit()
 
     if not config.profiles:
         console.print(
