@@ -63,26 +63,61 @@ def test_clear_pid_missing_file_is_noop(tmp_path: Path) -> None:
     state_mod.clear_pid("NOTHERE")  # should not raise
 
 
-def test_is_instance_running_with_live_pid(tmp_path: Path) -> None:
-    """is_instance_running returns True when psutil reports PID exists."""
+def test_is_instance_running_stale_pid_no_such_process(tmp_path: Path) -> None:
+    """is_instance_running returns False when the PID no longer exists (NoSuchProcess)."""
+    import psutil
+
     state_mod.write_pid("RUNPRO", pid=99999)
-    with patch("psutil.pid_exists", return_value=True) as mock_pid_exists:
+    with patch("psutil.Process", side_effect=psutil.NoSuchProcess(99999)):
         result = state_mod.is_instance_running("RUNPRO")
-    assert result is True
-    mock_pid_exists.assert_called_once_with(99999)
-
-
-def test_is_instance_running_with_dead_pid(tmp_path: Path) -> None:
-    """is_instance_running returns False when psutil reports PID does not exist."""
-    state_mod.write_pid("DEADPRO", pid=11111)
-    with patch("psutil.pid_exists", return_value=False):
-        result = state_mod.is_instance_running("DEADPRO")
     assert result is False
+
+
+def test_is_instance_running_pid_reused_by_unrelated_process(tmp_path: Path) -> None:
+    """is_instance_running returns False when PID belongs to an unrelated process."""
+    state_mod.write_pid("RUNPRO", pid=99999)
+    mock_proc = MagicMock()
+    mock_proc.cmdline.return_value = ["python", "some_other_script.py"]
+    with patch("psutil.Process", return_value=mock_proc):
+        result = state_mod.is_instance_running("RUNPRO")
+    assert result is False
+
+
+def test_is_instance_running_live_sidebar_detected(tmp_path: Path) -> None:
+    """is_instance_running returns True for a live hq _sidebar process matching the profile."""
+    state_mod.write_pid("MYPRO", pid=99999)
+    mock_proc = MagicMock()
+    mock_proc.cmdline.return_value = ["hq", "_sidebar", "MYPRO"]
+    with patch("psutil.Process", return_value=mock_proc):
+        result = state_mod.is_instance_running("MYPRO")
+    assert result is True
+
+
+def test_is_instance_running_live_sidebar_all_profiles(tmp_path: Path) -> None:
+    """is_instance_running returns True for multi-mode sidebar with __ALL__ key."""
+    state_mod.write_pid("__ALL__", pid=99999)
+    mock_proc = MagicMock()
+    mock_proc.cmdline.return_value = ["hq", "_sidebar", "--all"]
+    with patch("psutil.Process", return_value=mock_proc):
+        result = state_mod.is_instance_running("__ALL__")
+    assert result is True
 
 
 def test_is_instance_running_no_pid_file(tmp_path: Path) -> None:
     """is_instance_running returns False when no PID file exists."""
     result = state_mod.is_instance_running("NOPIDPRO")
+    assert result is False
+
+
+def test_is_instance_running_access_denied(tmp_path: Path) -> None:
+    """is_instance_running returns False when cmdline() raises AccessDenied (treat as not ours)."""
+    import psutil
+
+    state_mod.write_pid("RUNPRO", pid=99999)
+    mock_proc = MagicMock()
+    mock_proc.cmdline.side_effect = psutil.AccessDenied(99999)
+    with patch("psutil.Process", return_value=mock_proc):
+        result = state_mod.is_instance_running("RUNPRO")
     assert result is False
 
 

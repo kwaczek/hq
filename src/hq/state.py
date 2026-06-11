@@ -45,13 +45,37 @@ def clear_pid(profile_name: str) -> None:
 
 
 def is_instance_running(profile_name: str) -> bool:
-    """Check if an hq instance for this profile is still running."""
+    """Check if an hq sidebar process for this profile is still running.
+
+    Validates the PID via psutil cmdline to distinguish live sidebar processes
+    from stale PID files and unrelated processes that have reused the PID.
+
+    For normal profiles, requires both "_sidebar" and the profile name in the
+    cmdline.  For the multi-mode marker ("__ALL__"), requires "--all" instead.
+    """
     import psutil
 
     pid = read_pid(profile_name)
     if pid is None:
         return False
-    return psutil.pid_exists(pid)
+    try:
+        proc = psutil.Process(pid)
+        cmdline = proc.cmdline()
+    except psutil.NoSuchProcess:
+        return False
+    except psutil.AccessDenied:
+        # Cannot inspect — assume not ours, do not block launch
+        return False
+
+    # Require the process to be a live hq _sidebar invocation
+    cmdline_str = " ".join(cmdline)
+    if "_sidebar" not in cmdline_str:
+        return False
+
+    # Profile-specific token check (case-insensitive for normal profiles)
+    if profile_name.upper() == "__ALL__":
+        return "--all" in cmdline_str
+    return profile_name.lower() in cmdline_str.lower()
 
 
 # ---------------------------------------------------------------------------
