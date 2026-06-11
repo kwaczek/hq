@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-04-07)
 Phase: 04
 Plan: Not started
 Status: Executing Phase 04
-Last activity: 2026-06-11 - Completed quick task 260611-dst: Fix bug #31: escape Rich markup in externally-sourced sidebar strings
+Last activity: 2026-06-11 - Completed quick task 260611-e9l: Fix bug #32: single-instance detection records wrong PID
 
 Progress: [░░░░░░░░░░] 0%
 
@@ -95,6 +95,7 @@ None yet.
 | 260417-c3r | Fix bug #28: dead sessions stuck in grace period countdown | 2026-04-17 | def6e9c | [260417-c3r-fix-bug-28-dead-sessions-stuck-in-grace-](./quick/260417-c3r-fix-bug-28-dead-sessions-stuck-in-grace-/) |
 | 260610-996 | Fix bug #12: register Notification hook for WAITING state and bundle status-hook.sh as package data | 2026-06-10 | 91e1272 | [260610-996-fix-bug-12-register-notification-hook-fo](./quick/260610-996-fix-bug-12-register-notification-hook-fo/) |
 | 260611-dst | Fix bug #31: escape Rich markup in externally-sourced sidebar strings | 2026-06-11 | 3095f08 | [260611-dst-fix-bug-31-escape-rich-markup-in-externa](./quick/260611-dst-fix-bug-31-escape-rich-markup-in-externa/) |
+| 260611-e9l | Fix bug #32: single-instance detection records wrong PID | 2026-06-11 | f200aee | [260611-e9l-fix-bug-32-single-instance-detection-rec](./quick/260611-e9l-fix-bug-32-single-instance-detection-rec/) |
 
 ## Session Continuity
 
