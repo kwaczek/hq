@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-04-07)
 Phase: 04
 Plan: Not started
 Status: Executing Phase 04
-Last activity: 2026-06-11 - Completed quick task 260611-em5: Fix bug #38: ConfigError instead of SystemExit in load_config
+Last activity: 2026-06-11 - Completed quick task 260611-eue: Fix bug #40: resume uses session's actual agent instead of agents[0]
 
 Progress: [░░░░░░░░░░] 0%
 
@@ -98,6 +98,7 @@ None yet.
 | 260611-dst | Fix bug #31: escape Rich markup in externally-sourced sidebar strings | 2026-06-11 | 3095f08 | [260611-dst-fix-bug-31-escape-rich-markup-in-externa](./quick/260611-dst-fix-bug-31-escape-rich-markup-in-externa/) |
 | 260611-e9l | Fix bug #32: single-instance detection records wrong PID | 2026-06-11 | f200aee | [260611-e9l-fix-bug-32-single-instance-detection-rec](./quick/260611-e9l-fix-bug-32-single-instance-detection-rec/) |
 | 260611-em5 | Fix bug #38: ConfigError instead of SystemExit in load_config | 2026-06-11 | bd4b3cf | [260611-em5-fix-bug-38-configerror-instead-of-system](./quick/260611-em5-fix-bug-38-configerror-instead-of-system/) |
+| 260611-eue | Fix bug #40: resume uses session's actual agent instead of agents[0] | 2026-06-11 | a5eda79 | [260611-eue-fix-bug-40-resume-uses-session-s-actual-](./quick/260611-eue-fix-bug-40-resume-uses-session-s-actual-/) |
 
 ## Session Continuity
 
