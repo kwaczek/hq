@@ -4378,4 +4378,186 @@ class TestRekeyNewWindow:
         _rekey_new_window(state, profile)
 
         assert "PROF1/nested/proj:abc" in state.active_windows
+
+
+# ---------------------------------------------------------------------------
+# Bug #40: _launch_resume_session must use the session's recorded agent type,
+# not always agents[0].
+# ---------------------------------------------------------------------------
+
+
+class TestAgentAwareResume:
+    """Bug #40: resume must pick the actual session agent, not agents[0]."""
+
+    def _make_fake_tmux(self):
+        class _FakeWin:
+            def __init__(self):
+                self.sent = []
+
+            @property
+            def active_pane(self):
+                return self
+
+            def send_keys(self, cmd, enter=True):
+                self.sent.append(cmd)
+
+            def select(self):
+                pass
+
+        class _FakeTmux:
+            def __init__(self):
+                self.win = _FakeWin()
+
+            def new_window(self, **kwargs):
+                return self.win
+
+        return _FakeTmux()
+
+    def _make_config(self, agent_names):
+        """Build a minimal HQConfig-like with the given list of (name, cmd) tuples."""
+        from hq.models import Agent, HQConfig
+        agents = [Agent(name=n, command=c) for n, c in agent_names]
+        return HQConfig(schema_version=1, profiles=[], agents=agents)
+
+    def test_resume_claude_session_uses_claude_when_agents0_is_codex(self):
+        """With agents [codex, claude], resuming a Claude SessionInfo uses claude, not codex."""
+        from hq.sidebar import _launch_resume_session
+
+        fake_tmux = self._make_fake_tmux()
+        config = self._make_config([("codex", "codex"), ("claude", "claude")])
+        profile = _make_profile(
+            name="PROF",
+            root="/tmp",
+            projects=[{"name": "proj", "path": "proj"}],
+        )
+        state = SidebarState()
+        info = _make_session_info(session_id="abc12345-dead-beef-0000-000000000000")
+        proj = profile.projects[0]
+        abs_path = Path("/tmp/proj")
+
+        with patch("hq.sidebar.load_config", return_value=config):
+            _launch_resume_session(
+                state, proj, abs_path, info, fake_tmux, profile, agent_name="claude"
+            )
+
+        assert len(fake_tmux.win.sent) == 1
+        sent = fake_tmux.win.sent[0]
+        assert "claude" in sent, f"Expected 'claude' in command, got: {sent!r}"
+        assert sent.startswith("codex") is False, (
+            f"Command should NOT start with codex, got: {sent!r}"
+        )
+        assert "--resume" in sent, f"Expected '--resume' in command, got: {sent!r}"
+        assert "abc12345" in sent, f"Expected session_id in command, got: {sent!r}"
+
+    def test_resume_codex_recorded_session_never_uses_claude_resume(self):
+        """A codex dead session must resume with 'codex resume --last', never 'claude --resume'."""
+        from hq.sidebar import _launch_resume_session
+
+        fake_tmux = self._make_fake_tmux()
+        config = self._make_config([("codex", "codex"), ("claude", "claude")])
+        profile = _make_profile(
+            name="PROF",
+            root="/tmp",
+            projects=[{"name": "proj", "path": "proj"}],
+        )
+        state = SidebarState()
+        info = _make_session_info(session_id="abc12345-dead-beef-0000-000000000000")
+        proj = profile.projects[0]
+        abs_path = Path("/tmp/proj")
+
+        with patch("hq.sidebar.load_config", return_value=config):
+            _launch_resume_session(
+                state, proj, abs_path, info, fake_tmux, profile, agent_name="codex"
+            )
+
+        assert len(fake_tmux.win.sent) == 1
+        sent = fake_tmux.win.sent[0]
+        assert sent == "codex resume --last", (
+            f"Expected 'codex resume --last', got: {sent!r}"
+        )
+        assert "claude" not in sent, f"claude must NOT appear in codex resume cmd: {sent!r}"
+        assert "--resume abc12345" not in sent, (
+            f"Must NOT use claude-style --resume <id> for codex: {sent!r}"
+        )
+
+    def test_resume_records_agent_type_claude(self):
+        """After claude resume, state.window_agent_types records 'claude'."""
+        from hq.sidebar import _launch_resume_session
+
+        fake_tmux = self._make_fake_tmux()
+        config = self._make_config([("codex", "codex"), ("claude", "claude")])
+        profile = _make_profile(
+            name="PROF",
+            root="/tmp",
+            projects=[{"name": "proj", "path": "proj"}],
+        )
+        state = SidebarState()
+        info = _make_session_info(session_id="abc12345-dead-beef-0000-000000000000")
+        proj = profile.projects[0]
+        abs_path = Path("/tmp/proj")
+
+        with patch("hq.sidebar.load_config", return_value=config):
+            _launch_resume_session(
+                state, proj, abs_path, info, fake_tmux, profile, agent_name="claude"
+            )
+
+        window_name = f"{proj.name}:{info.session_id[:8]}"
+        assert state.window_agent_types.get(window_name) == "claude", (
+            f"Expected window_agent_types[{window_name!r}] == 'claude', "
+            f"got {state.window_agent_types!r}"
+        )
+
+    def test_resume_records_agent_type_codex(self):
+        """After codex resume, state.window_agent_types records 'codex'."""
+        from hq.sidebar import _launch_resume_session
+
+        fake_tmux = self._make_fake_tmux()
+        config = self._make_config([("codex", "codex"), ("claude", "claude")])
+        profile = _make_profile(
+            name="PROF",
+            root="/tmp",
+            projects=[{"name": "proj", "path": "proj"}],
+        )
+        state = SidebarState()
+        info = _make_session_info(session_id="abc12345-dead-beef-0000-000000000000")
+        proj = profile.projects[0]
+        abs_path = Path("/tmp/proj")
+
+        with patch("hq.sidebar.load_config", return_value=config):
+            _launch_resume_session(
+                state, proj, abs_path, info, fake_tmux, profile, agent_name="codex"
+            )
+
+        window_name = f"{proj.name}:{info.session_id[:8]}"
+        assert state.window_agent_types.get(window_name) == "codex", (
+            f"Expected window_agent_types[{window_name!r}] == 'codex', "
+            f"got {state.window_agent_types!r}"
+        )
+
+    def test_resume_backward_compatible_single_claude_agent(self):
+        """Single-agent [claude] config with agent_name=None resumes with claude --resume <id>."""
+        from hq.sidebar import _launch_resume_session
+
+        fake_tmux = self._make_fake_tmux()
+        config = self._make_config([("claude", "claude")])
+        profile = _make_profile(
+            name="PROF",
+            root="/tmp",
+            projects=[{"name": "proj", "path": "proj"}],
+        )
+        state = SidebarState()
+        info = _make_session_info(session_id="abc12345-dead-beef-0000-000000000000")
+        proj = profile.projects[0]
+        abs_path = Path("/tmp/proj")
+
+        with patch("hq.sidebar.load_config", return_value=config):
+            _launch_resume_session(
+                state, proj, abs_path, info, fake_tmux, profile, agent_name=None
+            )
+
+        assert len(fake_tmux.win.sent) == 1
+        sent = fake_tmux.win.sent[0]
+        assert "claude" in sent, f"Expected 'claude' in backward-compat command, got: {sent!r}"
+        assert "--resume" in sent, f"Expected '--resume' in backward-compat command, got: {sent!r}"
+        assert "abc12345" in sent, f"Expected session_id in backward-compat command, got: {sent!r}"
         assert "nested/proj:abc" not in state.active_windows
