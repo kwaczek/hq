@@ -1,6 +1,7 @@
 """JSONL session parsing and display formatting."""
 
 import json
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -25,10 +26,10 @@ class SessionInfo:
 def project_claude_dir(project_absolute_path: str) -> Path:
     """Return the ~/.claude/projects/ directory for a given absolute project path.
 
-    Claude encodes paths by replacing '/' with '-'.
-    e.g. /Users/miro/Workspace/PERSONAL/hq -> -Users-miro-Workspace-PERSONAL-hq
+    Claude encodes every character outside [A-Za-z0-9-] as '-', not just '/'.
+    e.g. /Users/miro/Workspace/cc_master -> -Users-miro-Workspace-cc-master
     """
-    key = project_absolute_path.replace("/", "-")
+    key = re.sub(r"[^A-Za-z0-9-]", "-", project_absolute_path)
     return CLAUDE_PROJECTS_DIR / key
 
 

@@ -56,6 +56,19 @@ class TestProjectClaudeDir:
         result = project_claude_dir("/tmp/proj")
         assert result == CLAUDE_PROJECTS_DIR / "-tmp-proj"
 
+    def test_underscore_encoded_as_dash(self):
+        """Claude Code encodes _ as - (verified live: cc_master -> cc-master)."""
+        from hq.sessions import project_claude_dir, CLAUDE_PROJECTS_DIR
+
+        result = project_claude_dir("/Users/miro/Workspace/cc_master")
+        assert result == CLAUDE_PROJECTS_DIR / "-Users-miro-Workspace-cc-master"
+
+    def test_dot_encoded_as_dash(self):
+        from hq.sessions import project_claude_dir, CLAUDE_PROJECTS_DIR
+
+        result = project_claude_dir("/Users/miro/my.app")
+        assert result == CLAUDE_PROJECTS_DIR / "-Users-miro-my-app"
+
 
 class TestListSessions:
     def test_returns_empty_when_dir_does_not_exist(self, tmp_path, monkeypatch):
