@@ -95,6 +95,7 @@ def save_config(config: HQConfig, path: Path | None = None) -> None:
     else:
         p.parent.mkdir(parents=True, exist_ok=True)
         existing = {}
+    existing["session_switch_key"] = config.session_switch_key
     existing["schema_version"] = config.schema_version
     existing["profiles"] = [p.model_dump() for p in config.profiles]
     existing["agents"] = [a.model_dump() for a in config.agents]

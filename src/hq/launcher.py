@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import shlex
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 # Module-level imports for functions that need to be patchable in tests.
 # iterm2 and libtmux are kept as local imports inside async functions because
 # they are heavy macOS-only dependencies not needed during module import.
-from hq.config import find_profile, load_config, load_config_or_exit
+from hq.config import find_profile, load_config_or_exit
 from hq.sidebar import rich_color
 from hq.state import clear_pid, is_instance_running, run_doctor_gate
 from rich.console import Console
@@ -83,7 +84,7 @@ async def _create_hq_window(
     # Attach tmux session in the right pane (-n __hq_welcome__ names the initial window
     # with the sentinel so the sidebar can exclude it from the session tree, Pitfall 5)
     await right_session.async_send_text(
-        f"tmux new-session -s {tmux_session_name} -n __hq_welcome__ -d && tmux attach -t {tmux_session_name}\n"
+        f"tmux new-session -s {tmux_session_name} -n __hq_welcome__ -d && tmux attach -t '={tmux_session_name}'\n"
     )
 
     # Send welcome message to tmux pane (D-18)
@@ -106,7 +107,8 @@ async def _create_hq_window(
 
 
 async def _reattach_hq_window(
-    connection: "iterm2.Connection", profile: "Profile"
+    connection: "iterm2.Connection", profile: "Profile", *,
+    project_name: str | None = None, runtime_key: str | None = None,
 ) -> None:
     """Reattach to an existing hq-{PROFILE} tmux session (D-14).
 
@@ -121,7 +123,7 @@ async def _reattach_hq_window(
     tab = window.current_tab
     right_session = tab.current_session
 
-    await window.async_set_variable("user.hq_profile", profile.name)
+    await window.async_set_variable("user.hq_profile", runtime_key or profile.name)
 
     left_session = await right_session.async_split_pane(vertical=True, before=True)
 
@@ -133,12 +135,18 @@ async def _reattach_hq_window(
         await tab.async_update_layout()
 
     hq_bin = Path(sys.executable).parent / "hq"
-    await left_session.async_send_text(f"{hq_bin} _sidebar {profile.name}\n")
+    command = [str(hq_bin), "_sidebar", profile.name]
+    if project_name is not None:
+        command.extend(["--project", project_name])
+    await left_session.async_send_text(shlex.join(command) + "\n")
 
-    # Attach to EXISTING tmux session (not create new)
-    tmux_session_name = f"hq-{profile.name}"
+    # Attach to EXISTING tmux session (not create new). The leading "=" forces
+    # an exact name match: without it tmux falls back to prefix matching, so a
+    # missing hq-PERSONAL would silently attach to hq-PERSONAL--PROJECT--....
+    # Single quotes are required: zsh expands an unquoted =word to a command path.
+    tmux_session_name = f"hq-{runtime_key or profile.name}"
     await right_session.async_send_text(
-        f"tmux attach -t {tmux_session_name}\n"
+        f"tmux attach -t '={tmux_session_name}'\n"
     )
 
 
@@ -184,16 +192,25 @@ def stop_profile(profile_name: str) -> None:
     try:
         server = libtmux.Server()
         sessions = list(server.sessions.filter(session_name=tmux_session_name))
+        sessions.extend(s for s in server.sessions if
+                        (s.session_name or "").startswith(tmux_session_name + "--PROJECT--"))
     except Exception:
         sessions = []
 
     if not sessions:
         raise ValueError(f"No running session found for {profile.name}")
 
+    seen_panes: set[str] = set()
+    project_pid_keys = [s.session_name.removeprefix("hq-") for s in sessions
+                        if isinstance(s.session_name, str) and
+                        s.session_name.startswith(tmux_session_name + "--PROJECT--")]
     for session in sessions:
         # Kill all agent processes in all panes (process tree, recursive)
         for window in session.windows:
             for pane in window.panes:
+                if pane.pane_id in seen_panes:
+                    continue
+                seen_panes.add(pane.pane_id)
                 pid_str = pane.pane_pid
                 if pid_str:
                     try:
@@ -214,9 +231,40 @@ def stop_profile(profile_name: str) -> None:
 
     # Clean up PID file
     clear_pid(profile.name)
+    for key in project_pid_keys:
+        clear_pid(key)
 
 
-def launch_profile(profile_name: str) -> None:
+def _ensure_project_session(profile_name: str, key: str, project_name: str) -> None:
+    """Group project views with the profile: shared windows, independent selection."""
+    import libtmux
+
+    server = libtmux.Server()
+    base = f"hq-{profile_name}"
+    target = f"hq-{key}"
+    if not list(server.sessions.filter(session_name=base)):
+        server.new_session(session_name=base, window_name="__hq_welcome__", detach=True)
+    if not list(server.sessions.filter(session_name=target)):
+        result = server.cmd("new-session", "-d", "-s", target, "-t", base)
+        if result.returncode:
+            raise RuntimeError("Could not create project tmux session: " + " ".join(result.stderr))
+
+    session = server.sessions.get(session_name=target)
+
+    def belongs(name: str) -> bool:
+        return name.startswith(project_name + ":") or name == "__hq_new__" + project_name
+
+    if not belongs(session.active_window.window_name or ""):
+        windows = list(session.windows)
+        selected = next((w for w in windows if belongs(w.window_name or "")), None)
+        if selected is None:
+            selected = next((w for w in windows if w.window_name == "__hq_welcome__"), None)
+        if selected is None:
+            selected = session.new_window(window_name="__hq_welcome__", attach=False)
+        session.select_window(selected.window_id)
+
+
+def launch_profile(profile_name: str, *, project_name: str | None = None) -> None:
     """Launch the split-pane HQ window for a profile.
 
     Runs doctor gate on first launch. Detects existing instance and focuses it
@@ -238,6 +286,26 @@ def launch_profile(profile_name: str) -> None:
         Console().print(f"[red]Error:[/] Profile {profile_name.upper()} not found.")
         raise SystemExit(1)
 
+    if project_name is not None:
+        from hq.scope import select_project, project_key
+        try:
+            project = select_project(profile, project_name)
+        except ValueError as exc:
+            Console().print(f"[red]Error:[/] {exc}")
+            raise SystemExit(1)
+        key = project_key(profile, project)
+
+        async def _project_window(connection: iterm2.Connection) -> None:
+            if await _focus_existing_window(connection, key):
+                return
+            _ensure_project_session(profile.name, key, project.name)
+            await _reattach_hq_window(
+                connection, profile, project_name=project.name, runtime_key=key,
+            )
+
+        iterm2.run_until_complete(_project_window, True)
+        return
+
     # Single-instance check (D-09)
     if is_instance_running(profile.name):
         # Try to focus existing window via iTerm2 API
@@ -246,7 +314,10 @@ def launch_profile(profile_name: str) -> None:
             if not focused:
                 # PID exists but matching window not found — stale PID, proceed with launch
                 clear_pid(profile.name)
-                await _create_hq_window(connection, profile)
+                if detect_existing_tmux_session(profile.name):
+                    await _reattach_hq_window(connection, profile)
+                else:
+                    await _create_hq_window(connection, profile)
             # If focused, exit — existing window is now active
             # NOTE: write_pid is NOT called here — the sidebar process (hq _sidebar)
             # writes its own PID in run_sidebar so the recorded PID is the long-lived
@@ -335,7 +406,7 @@ async def _create_all_profiles_window(
 
     # Attach right pane to first profile's tmux session
     first_tmux = f"hq-{profiles[0].name}"
-    await right_session.async_send_text(f"tmux attach -t {first_tmux}\n")
+    await right_session.async_send_text(f"tmux attach -t '={first_tmux}'\n")
 
     time.sleep(0.5)
 

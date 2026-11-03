@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import unicodedata
 import os
 import select
 import stat
@@ -11,12 +12,13 @@ import sys
 import termios
 import time
 import tty
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from enum import Enum, auto
 from pathlib import Path
 
 import readchar
-from rich.console import RenderableType
+from rich.console import Console, ConsoleOptions, RenderableType, RenderResult
 from rich.layout import Layout
 from rich.live import Live
 from rich.markup import escape
@@ -27,7 +29,7 @@ from rich.tree import Tree
 from hq.agents import build_agent_command
 from hq.config import add_project, find_profile, load_config, save_config
 from hq.models import Profile, Project
-from hq.naming import collect_ai_names, is_pending, load_session_labels, request_ai_name, save_session_labels
+from hq.naming import collect_ai_names, load_session_labels, request_ai_name, save_session_labels
 from hq.sessions import SessionInfo, list_sessions, project_claude_dir
 from hq.state import clear_pid, write_pid
 from hq.status import AgentStatus, BADGE, CODEX_BADGE, StatusPoller, ensure_status_hooks, get_other_profile_summaries
@@ -62,6 +64,7 @@ class SidebarMode(Enum):
     RESUME_LIST = auto()   # Session resume list for a project
     ADD_PROJECT = auto()   # Inline folder browser for adding a new project
     RENAME_INPUT = auto()  # Inline text input for renaming sessions/projects
+    SESSION_SWITCHER = auto()
     CONFIRM_DELETE = auto()  # Confirmation prompt before deleting session/project
 
 
@@ -99,6 +102,13 @@ class SidebarState:
     hint_labels: dict[str, tuple[int, int]] = field(default_factory=dict)  # letter -> (proj_idx, sess_idx); sess_idx=-1 means project level
     window_agent_types: dict[str, str] = field(default_factory=dict)  # window_name -> agent name (e.g. "codex", "claude")
     previous_tmux_window: str | None = None  # last active tmux window (for quick-switch)
+    recent_windows: list[str] = field(default_factory=list)
+    switch_query: str = ""
+    switch_index: int = 0
+    switch_error: str | None = None
+    switch_key: str = "C-p"
+    other_profile_summaries: list[dict] = field(default_factory=list)
+    project_scoped: bool = False
     profile_name: str = ""                   # set to profile.name in single-mode for per-profile label files
 
 
@@ -111,7 +121,119 @@ def _set_active_tmux_window(state: SidebarState, wname: str) -> None:
     """Set active tmux window and remember the previous one for quick-switch."""
     if state.active_tmux_window and state.active_tmux_window != wname:
         state.previous_tmux_window = state.active_tmux_window
+    if state.active_tmux_window and state.active_tmux_window not in state.recent_windows:
+        state.recent_windows.insert(0, state.active_tmux_window)
+    state.recent_windows = [wname] + [w for w in state.recent_windows if w != wname]
+    state.recent_windows = state.recent_windows[:100]
     state.active_tmux_window = wname
+
+
+def _search_text(value: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFKD", value.casefold())
+                   if not unicodedata.combining(c))
+
+
+def _switcher_results(state: SidebarState) -> list[str]:
+    """Live sessions, MRU first, with the current session last."""
+    candidates = dict.fromkeys(state.recent_windows + list(state.active_windows))
+    tokens = _search_text(state.switch_query).split()
+    results = []
+    for wname in candidates:
+        if wname not in state.active_windows or wname in state.dead_since:
+            continue
+        haystack = _search_text(
+            f"{state.active_windows[wname]} {state.session_labels.get(wname, wname)}"
+        )
+        if all(token in haystack for token in tokens):
+            results.append(wname)
+    if state.active_tmux_window in results:
+        results.remove(state.active_tmux_window)
+        results.append(state.active_tmux_window)
+    return results
+
+
+class _SessionSwitcher:
+    """Render a viewport using the actual terminal space Rich allocates."""
+
+    def __init__(self, state: SidebarState) -> None:
+        self.state = state
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        state = self.state
+        results = _switcher_results(state)
+        state.switch_index = min(state.switch_index, max(0, len(results) - 1))
+        height = max(1, options.max_height - 6)
+        start = max(0, state.switch_index - height + 1)
+        lines = [Text("Search: " + state.switch_query + "▏", overflow="ellipsis", no_wrap=True)]
+        if state.switch_error:
+            lines.append(Text(state.switch_error, style="red", no_wrap=True, overflow="ellipsis"))
+            height = max(1, height - 1)
+            start = max(0, state.switch_index - height + 1)
+        for i in range(start, min(len(results), start + height)):
+            wname = results[i]
+            badge = (CODEX_BADGE if state.window_agent_types.get(wname) == "codex"
+                     else BADGE[state.agent_statuses.get(wname, AgentStatus.OFFLINE)])
+            line = Text("› " if i == state.switch_index else "  ")
+            line.append_text(Text.from_markup(badge))
+            line.append(f" {state.active_windows[wname]} / {state.session_labels.get(wname, wname)}")
+            if wname == state.active_tmux_window:
+                line.append(" (current)")
+            if i == state.switch_index:
+                line.stylize("bold reverse")
+            line.no_wrap = True
+            line.overflow = "ellipsis"
+            lines.append(line)
+        if not results:
+            lines.append(Text("No matching sessions", style="dim"))
+        lines.append(Text(f"{state.switch_index + 1 if results else 0}/{len(results)}  ↑↓ select · Enter switch · Esc cancel", style="dim", no_wrap=True, overflow="ellipsis"))
+        from rich.console import Group
+        yield Panel(Group(*lines), title="Switch session", border_style="cyan")
+
+
+def _handle_switcher_key(
+    key: str, state: SidebarState, profile: Profile, tmux_session: object | None,
+) -> SidebarState:
+    if key == readchar.key.ESC:
+        state.mode = SidebarMode.PROJECT_LIST
+        _focus_right_pane()
+    elif key in ("\r", "\n"):
+        results = _switcher_results(state)
+        if results:
+            state.switch_index = min(state.switch_index, len(results) - 1)
+            wname = results[state.switch_index]
+            try:
+                if tmux_session is None:
+                    raise RuntimeError("No tmux connection")
+                wins = tmux_session.windows.filter(window_name=wname)
+                if not wins:
+                    raise RuntimeError("Session is no longer available")
+                tmux_session.select_window(wins[0].window_id)
+            except Exception:
+                state.switch_error = "Cannot switch; select another session or press Esc."
+            else:
+                _set_active_tmux_window(state, wname)
+                pname = state.active_windows[wname]
+                for pi, proj in enumerate(profile.projects):
+                    if proj.name == pname:
+                        state.project_index = pi
+                        state.nav_level = 1
+                        state.session_index = _get_project_sessions(profile, state.active_windows, pi).index(wname)
+                        break
+                state.mode = SidebarMode.PROJECT_LIST
+                _focus_right_pane()
+    elif key in (readchar.key.UP, readchar.key.DOWN):
+        delta = -1 if key == readchar.key.UP else 1
+        state.switch_index = max(0, min(state.switch_index + delta, len(_switcher_results(state)) - 1))
+    elif key in ("\x7f", "\x08"):
+        state.switch_query = state.switch_query[:-1]
+        state.switch_index = 0
+        state.switch_error = None
+    elif key.isprintable():
+        state.switch_query += key
+        state.switch_index = 0
+        state.switch_error = None
+    state._dirty = True
+    return state
 
 
 # ---------------------------------------------------------------------------
@@ -283,6 +405,9 @@ def render_sidebar(profile: Profile, state: SidebarState | int) -> RenderableTyp
     if _state.multi_mode:
         return _render_multi_mode(profile, _state)
 
+    if _state.mode == SidebarMode.SESSION_SWITCHER:
+        return _SessionSwitcher(_state)
+
     rc = rich_color(profile.color)
 
     # Profile header: bold {color} dot + name + compact status count (D-07)
@@ -314,7 +439,7 @@ def render_sidebar(profile: Profile, state: SidebarState | int) -> RenderableTyp
 
     # Cross-profile footer (D-09, D-10)
     footer_lines: list[Text] = []
-    other_profiles = get_other_profile_summaries(profile.name)
+    other_profiles = _state.other_profile_summaries
     if other_profiles:
         footer_lines.append(Text("─" * 17, style="dim"))
         for op in other_profiles:
@@ -378,7 +503,7 @@ def render_sidebar(profile: Profile, state: SidebarState | int) -> RenderableTyp
     help_table.add_row("J/K", "reorder", "d", "delete")
     help_table.add_row("Enter", "select", "f / ^F", "jump")
     help_table.add_row("Esc", "back", "^]", "prev session")
-    help_table.add_row("q", "quit", "", "")
+    help_table.add_row("q", "quit", _state.switch_key.replace("C-", "^"), "search sessions")
 
     footer = Panel(help_table, border_style="dim", padding=(0, 0))
 
@@ -700,7 +825,8 @@ def _render_rename_input(
                 project_node.add(session_label)  # type: ignore[attr-defined]
 
     # [+] Add project row (non-interactive in rename mode)
-    tree.add("[dim]  [+] Add project[/dim]")
+    if not state.project_scoped:
+        tree.add("[dim]  [+] Add project[/dim]")
 
 
 def _render_project_list(
@@ -792,10 +918,11 @@ def _render_project_list(
                     project_node.add("[dim]  [+] Add session[/dim]")  # type: ignore[attr-defined]
 
     # Render the [+] Add project sentinel row at the bottom
-    if is_on_add_project:
-        tree.add("[bold]> [+] Add project[/bold]")
-    else:
-        tree.add("[dim]  [+] Add project[/dim]")
+    if not state.project_scoped:
+        if is_on_add_project:
+            tree.add("[bold]> [+] Add project[/bold]")
+        else:
+            tree.add("[dim]  [+] Add project[/dim]")
 
     # Transient error message (e.g., blocked project deletion)
     if state.delete_error:
@@ -973,9 +1100,12 @@ def _apply_rename(state: "SidebarState", profile: "Profile") -> None:
             try:
                 config = load_config()
                 p = find_profile(config, profile.name)
-                if p is not None and proj_idx < len(p.projects):
-                    p.projects[proj_idx].name = new_name
-                    save_config(config)
+                if p is not None:
+                    for registered in p.projects:
+                        if registered.path == profile.projects[proj_idx].path:
+                            registered.name = new_name
+                            save_config(config)
+                            break
             except Exception:
                 pass
 
@@ -1052,12 +1182,12 @@ def _execute_delete(
     elif target.startswith("project:"):
         proj_idx = int(target[len("project:"):])
         if 0 <= proj_idx < len(profile.projects):
-            profile.projects.pop(proj_idx)
+            removed = profile.projects.pop(proj_idx)
             try:
                 config = load_config()
                 p = find_profile(config, profile.name)
-                if p is not None and proj_idx < len(p.projects):
-                    p.projects.pop(proj_idx)
+                if p is not None:
+                    p.projects = [project for project in p.projects if project.path != removed.path]
                     save_config(config)
             except Exception:
                 pass
@@ -1114,8 +1244,8 @@ def _cleanup_fastjump_fifo(fd: int | None, profile_name: str | None = None) -> N
         pass
 
 
-def _register_tmux_bindings(tmux_session_name: str) -> None:
-    """Register Ctrl+F (fast-jump) and Ctrl+] (quick-switch) in tmux.
+def _register_tmux_bindings(tmux_session_name: str, switch_key: str | None = "C-p") -> None:
+    """Register fast-jump, previous-session, and optional session-search keys.
 
     The bindings are **server-global** (root key table), so when multiple HQ
     profiles run concurrently each one would overwrite the other's FIFO path.
@@ -1133,10 +1263,14 @@ def _register_tmux_bindings(tmux_session_name: str) -> None:
     _write_qs = f"echo ] > {fifo_dir}/hq-fastjump-#{{s/^hq-//:session_name}}.fifo"
     _is_hq = "tmux display-message -p '#{session_name}' | grep -q '^hq-'"
 
-    for key, write_cmd, passthrough in [
+    bindings = [
         ("C-f", _write_f, "send-keys C-f"),
         ("C-]", _write_qs, "send-keys C-]"),
-    ]:
+    ]
+    if switch_key:
+        bindings.append((switch_key, f"echo p > {fifo_dir}/hq-fastjump-#{{s/^hq-//:session_name}}.fifo",
+                         f"send-keys {switch_key}"))
+    for key, write_cmd, passthrough in bindings:
         try:
             subprocess.run(  # noqa: S603, S607
                 [
@@ -1153,8 +1287,8 @@ def _register_tmux_bindings(tmux_session_name: str) -> None:
             pass
 
 
-def _unregister_tmux_bindings() -> None:
-    """Remove Ctrl+F and Ctrl+] root bindings.
+def _unregister_tmux_bindings(switch_key: str | None = "C-p") -> None:
+    """Remove the sidebar root bindings after the last sidebar exits.
 
     Only called when **no** HQ sidebars remain (last one to exit cleans up).
     We check for remaining hq-fastjump-*.fifo files — if any exist, another
@@ -1163,7 +1297,7 @@ def _unregister_tmux_bindings() -> None:
     remaining = list(_FIFO_DIR.glob("hq-fastjump-*.fifo"))
     if remaining:
         return  # another sidebar is still alive — keep the bindings
-    for key in ("C-f", "C-]"):
+    for key in ("C-f", "C-]", *([switch_key] if switch_key else [])):
         try:
             subprocess.run(  # noqa: S603, S607
                 ["tmux", "unbind-key", "-n", key],
@@ -1347,7 +1481,18 @@ def handle_key(
     if state.multi_mode:
         return _handle_key_multi(key, state, profile, tmux_session)
 
-    flat = _build_flat_items(profile, state.active_windows)
+    if state.mode == SidebarMode.SESSION_SWITCHER:
+        return _handle_switcher_key(key, state, profile, tmux_session)
+    if key == chr(ord(state.switch_key[-1]) - ord("a") + 1) and state.mode == SidebarMode.PROJECT_LIST:
+        state.mode = SidebarMode.SESSION_SWITCHER
+        state.switch_query = ""
+        state.switch_index = 0
+        state.switch_error = None
+        state.hint_mode = False
+        state.hint_labels = {}
+        state._dirty = True
+        return state
+
     num_projects = len(profile.projects)
 
     if state.mode == SidebarMode.PROJECT_LIST:
@@ -1361,7 +1506,7 @@ def handle_key(
         if key in ("j", readchar.key.DOWN):
             if state.nav_level == 0:
                 # Navigate within project level (projects + add_project button)
-                max_idx = num_projects  # add_project is at index num_projects
+                max_idx = max(0, num_projects - 1) if state.project_scoped else num_projects
                 state.project_index = min(state.project_index + 1, max_idx)
             elif state.nav_level == 1:
                 # Navigate within sessions + add_session button
@@ -1414,7 +1559,7 @@ def handle_key(
                     state.saved_project_index = state.project_index
                     state.mode = SidebarMode.PROJECT_MENU
                     state.menu_index = 0
-                elif state.project_index == num_projects:
+                elif state.project_index == num_projects and not state.project_scoped:
                     # Enter on add_project -> ADD_PROJECT folder browser
                     state.saved_project_index = state.project_index
                     root_path = Path(profile.root).expanduser().resolve()
@@ -1461,7 +1606,7 @@ def handle_key(
                             try:
                                 wins = tmux_session.windows.filter(window_name=wname)
                                 for win in wins:
-                                    win.select()
+                                    tmux_session.select_window(win.window_id)
                                     break
                             except Exception:
                                 pass
@@ -1594,7 +1739,7 @@ def handle_key(
                         try:
                             wins = tmux_session.windows.filter(window_name=wname)
                             for win in wins:
-                                win.select()
+                                tmux_session.select_window(win.window_id)
                                 break
                         except Exception:
                             pass
@@ -1864,7 +2009,7 @@ def _handle_key_multi(
                     # Switch tmux client to this profile's session
                     prof = state.profiles[pi]
                     subprocess.run(
-                        ["tmux", "switch-client", "-t", f"hq-{prof.name}"],
+                        ["tmux", "switch-client", "-t", f"=hq-{prof.name}"],
                         check=False,
                         capture_output=True,
                     )
@@ -1903,7 +2048,7 @@ def _handle_key_multi(
                     else:
                         # Switch tmux client to this profile's session
                         subprocess.run(
-                            ["tmux", "switch-client", "-t", f"hq-{prof.name}"],
+                            ["tmux", "switch-client", "-t", f"=hq-{prof.name}"],
                             check=False,
                             capture_output=True,
                         )
@@ -1913,7 +2058,7 @@ def _handle_key_multi(
                             try:
                                 wins = ts.windows.filter(window_name=real_wname)  # type: ignore[attr-defined]
                                 for win in wins:
-                                    win.select()
+                                    ts.select_window(win.window_id)
                                     break
                             except Exception:
                                 pass
@@ -2238,7 +2383,7 @@ def _launch_new_session(
         state.active_windows[window_name] = proj.name  # type: ignore[attr-defined]
         state.window_agent_types[window_name] = agent_cmd.strip().split()[0]  # e.g. "codex", "claude"
         _set_active_tmux_window(state, window_name)
-        win.select()  # auto-focus the new session in the right panel
+        tmux_session.select_window(win.window_id)  # keep selection in this view
     except Exception:
         pass
 
@@ -2280,7 +2425,7 @@ def _launch_resume_session(
         # Record canonical name when known; fall back to first token of resolved command.
         state.window_agent_types[window_name] = agent_name if agent_name is not None else agent_cmd.strip().split()[0]
         _set_active_tmux_window(state, window_name)
-        win.select()  # auto-focus the resumed session in the right panel
+        tmux_session.select_window(win.window_id)  # keep selection in this view
     except Exception:
         pass
 
@@ -2293,6 +2438,7 @@ def _launch_resume_session(
 def _prune_dead_windows(
     state: SidebarState,
     tmux_session: object | None,
+    *, live_names: set[str] | None = None,
 ) -> None:
     """Remove windows from active_windows that no longer exist in tmux.
 
@@ -2302,10 +2448,11 @@ def _prune_dead_windows(
     """
     if tmux_session is None:
         return
-    try:
-        live_names = {win.window_name for win in tmux_session.windows}  # type: ignore[attr-defined]
-    except Exception:
-        return
+    if live_names is None:
+        try:
+            live_names = {win.window_name for win in tmux_session.windows}  # type: ignore[attr-defined]
+        except Exception:
+            return
 
     now = time.monotonic()
     changed = False
@@ -2315,6 +2462,11 @@ def _prune_dead_windows(
         if wname not in live_names:
             if wname not in state.dead_since:
                 state.dead_since[wname] = now
+            # The poller only reports windows that still exist, so the last
+            # status of a vanished window (e.g. IDLE) would otherwise live on
+            # and make _prune_dead_agents treat it as "recovered" every cycle,
+            # clearing dead_since and keeping the ghost session forever.
+            state.agent_statuses[wname] = AgentStatus.OFFLINE
         else:
             # Window is alive in tmux. Only clear the dead_since anchor if it was
             # set because the tmux window vanished — NOT if it was set by
@@ -2335,6 +2487,9 @@ def _prune_dead_windows(
         del state.active_windows[wname]
         del state.dead_since[wname]
         state.window_agent_types.pop(wname, None)
+        # Drop the stale status too, otherwise _prune_dead_agents re-marks the
+        # vanished window as dead and keeps it in dead_since for another cycle.
+        state.agent_statuses.pop(wname, None)
         # Preserve manual labels — they represent permanent user intent and must
         # survive window disappearance so they reload correctly on next restart.
         if wname not in state.manual_labels:
@@ -2482,7 +2637,8 @@ def _rebuild_active_windows(
                 pname = wname[len("__hq_new__"):]
                 if pname in project_names:
                     state.active_windows[wname] = pname
-                    agent_type = _detect_agent_type_from_pane(win)
+                    agent_type = (None if wname in state.window_agent_types
+                                  else _detect_agent_type_from_pane(win))
                     if agent_type:
                         state.window_agent_types[wname] = agent_type
                 continue
@@ -2491,7 +2647,8 @@ def _rebuild_active_windows(
                 pname = wname.split(":", 1)[0]
                 if pname in project_names:
                     state.active_windows[wname] = pname
-                    agent_type = _detect_agent_type_from_pane(win)
+                    agent_type = (None if wname in state.window_agent_types
+                                  else _detect_agent_type_from_pane(win))
                     if agent_type:
                         state.window_agent_types[wname] = agent_type
     except Exception:
@@ -2503,7 +2660,126 @@ def _rebuild_active_windows(
 # ---------------------------------------------------------------------------
 
 
-def run_sidebar(profile: Profile, *, all_profiles: list[Profile] | None = None) -> None:
+def _follow_tmux_current_window(
+    state: SidebarState, tmux_current: str | None, live_names: set[str],
+) -> None:
+    """Re-sync the highlighted session when tmux moved this view on its own.
+
+    Only acts when the window we believe is shown no longer exists in tmux
+    (killed from another project view, exited, ...). A selection the user made
+    in this view is never overridden by an in-flight snapshot.
+    """
+    if state.active_tmux_window is not None and state.active_tmux_window in live_names:
+        return
+    if tmux_current is None or tmux_current == state.active_tmux_window:
+        return
+    if tmux_current not in state.active_windows:
+        return
+    _set_active_tmux_window(state, tmux_current)
+
+
+class _SidebarMonitor:
+    """Collect tmux/process snapshots off the input thread; merge on that thread."""
+
+    def __init__(self, profile, session, poller, profiles=None, sessions=None):
+        self.profile = profile
+        self.session = session
+        self.poller = poller
+        self.profiles = profiles
+        self.sessions = sessions or {}
+        self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="hq-monitor")
+        self.future = None
+        self.submitted_windows: set[str] = set()
+        self.next_poll = 0.0
+
+    def _collect(self, agent_types, profile, profiles):
+        # Work on private state. Never mutate the UI's dictionaries from the worker.
+        snapshot = SidebarState(window_agent_types=agent_types)
+        live_names = {}
+        if profiles is None:
+            if self.session is not None:
+                _rebuild_active_windows(snapshot, profile, self.session)
+                live_names[profile.name] = set(snapshot.active_windows)
+                snapshot.agent_statuses = self.poller.poll(snapshot.active_windows, self.session)
+                try:
+                    # What the right pane really shows. Grouped project views share
+                    # windows, so tmux may move this view's current window itself
+                    # (e.g. another view killed the window we were on).
+                    snapshot.active_tmux_window = self.session.active_window.window_name
+                except Exception:
+                    snapshot.active_tmux_window = None
+            snapshot.other_profile_summaries = get_other_profile_summaries(profile.name)
+        else:
+            for prof in profiles:
+                session = self.sessions.get(prof.name)
+                if session is None:
+                    continue
+                _rebuild_active_windows_multi(snapshot, prof, session)
+                prefix = prof.name + "/"
+                windows = {k[len(prefix):]: v for k, v in snapshot.active_windows.items()
+                           if k.startswith(prefix)}
+                live_names[prof.name] = set(windows)
+                snapshot.agent_statuses.update(
+                    (prefix + k, value) for k, value in self.poller.poll(windows, session).items()
+                )
+        return snapshot, live_names
+
+    def tick(self, state):
+        updated = False
+        if self.future is not None and self.future.done():
+            future, self.future = self.future, None
+            try:
+                snapshot, live_names = future.result()
+            except Exception:
+                # Keep the last known state if tmux is temporarily unavailable.
+                self.next_poll = time.monotonic() + 2.0
+            else:
+                # Don't resurrect sessions deleted while this snapshot was in flight.
+                removed = self.submitted_windows - set(state.active_windows)
+                for name, project in snapshot.active_windows.items():
+                    if name in removed:
+                        continue
+                    state.active_windows.setdefault(name, project)
+                    if name in snapshot.window_agent_types:
+                        state.window_agent_types.setdefault(name, snapshot.window_agent_types[name])
+                    if name in snapshot.agent_statuses:
+                        state.agent_statuses[name] = snapshot.agent_statuses[name]
+                # Sessions started during polling must not be marked missing by an older snapshot.
+                created = set(state.active_windows) - self.submitted_windows
+                if self.profiles is None:
+                    names = live_names.get(self.profile.name)
+                    if names is not None:
+                        _prune_dead_windows(state, self.session, live_names=names | created)
+                        _prune_dead_agents(state, self.session)
+                        _follow_tmux_current_window(state, snapshot.active_tmux_window, names | created)
+                    state.other_profile_summaries = snapshot.other_profile_summaries
+                else:
+                    for prof in self.profiles:
+                        names = live_names.get(prof.name)
+                        if names is not None:
+                            prefix = prof.name + "/"
+                            added = {k[len(prefix):] for k in created if k.startswith(prefix)}
+                            _prune_dead_windows_multi(
+                                state, prof, self.sessions[prof.name], live_names=names | added,
+                            )
+                updated = True
+        if self.future is None and time.monotonic() >= self.next_poll:
+            self.submitted_windows = set(state.active_windows)
+            self.next_poll = time.monotonic() + 2.0
+            self.future = self.executor.submit(
+                self._collect, dict(state.window_agent_types), self.profile.model_copy(deep=True),
+                [p.model_copy(deep=True) for p in self.profiles] if self.profiles is not None else None,
+            )
+        return updated
+
+    def close(self):
+        self.executor.shutdown(wait=False, cancel_futures=True)
+
+
+def run_sidebar(
+    profile: Profile, *, all_profiles: list[Profile] | None = None,
+    runtime_key: str | None = None,
+) -> None:
     """Run the sidebar TUI keyboard navigation loop for the given profile.
 
     When ``all_profiles`` is provided, runs in multi-profile mode: all profiles are
@@ -2514,7 +2790,8 @@ def run_sidebar(profile: Profile, *, all_profiles: list[Profile] | None = None) 
     Agents survive sidebar exit (D-13): 'q' detaches from tmux but does NOT
     kill the tmux session or any running agent processes.
     """
-    state = SidebarState()
+    state = SidebarState(project_scoped=runtime_key is not None)
+    runtime_key = runtime_key or profile.name
 
     if all_profiles is not None:
         state.multi_mode = True
@@ -2522,12 +2799,12 @@ def run_sidebar(profile: Profile, *, all_profiles: list[Profile] | None = None) 
     else:
         # Single-mode: scope label files to this profile so concurrent sidebar
         # processes (one per profile) never overwrite each other's data.
-        state.profile_name = profile.name
+        state.profile_name = runtime_key
 
     # PID lifecycle (D-09): the long-lived sidebar process owns the PID file.
     # Write our own PID now so is_instance_running detects us correctly.
     # The finally block clears it on exit so stale files are not left behind.
-    pid_key = "__ALL__" if all_profiles is not None else profile.name
+    pid_key = "__ALL__" if all_profiles is not None else runtime_key
     write_pid(pid_key)
 
     # Connect to libtmux lazily (Pitfall 1: retry if tmux session not yet ready)
@@ -2552,7 +2829,7 @@ def run_sidebar(profile: Profile, *, all_profiles: list[Profile] | None = None) 
                     time.sleep(0.2)
         else:
             # Single-mode: connect to one tmux session
-            session_name = f"hq-{profile.name}"
+            session_name = f"hq-{runtime_key}"
             for _ in range(5):
                 try:
                     sessions = list(server.sessions.filter(session_name=session_name))
@@ -2575,6 +2852,14 @@ def run_sidebar(profile: Profile, *, all_profiles: list[Profile] | None = None) 
         if tmux_session is not None:
             _rebuild_active_windows(state, profile, tmux_session)
 
+    if tmux_session is not None and not state.multi_mode:
+        try:
+            wname = tmux_session.active_window.window_name
+            if wname in state.active_windows:
+                _set_active_tmux_window(state, wname)
+        except Exception:
+            pass
+
     # Load persisted session labels (manual flags preserved across restarts)
     # Manual labels are always loaded — they are user-set and must survive even if
     # active_windows rebuild is incomplete. Auto-resolved labels are only loaded for
@@ -2588,30 +2873,31 @@ def run_sidebar(profile: Profile, *, all_profiles: list[Profile] | None = None) 
         if wname in saved_labels and wname not in state.session_labels:
             state.session_labels[wname] = saved_labels[wname]
 
+    if not state.multi_mode:
+        state.switch_key = load_config().session_switch_key
+
     # Ensure status hooks are registered in Claude Code settings
     ensure_status_hooks()
 
     # Initialize status poller (D-01)
     poller = StatusPoller()
     poller.cleanup_stale()  # D-03: clean stale event files on startup
-    last_poll = 0.0
-    POLL_INTERVAL = 2.0
     KEY_TIMEOUT = 0.25  # 250ms select timeout — reduces idle wakeups
 
     # Global fast-jump / quick-switch: per-profile FIFO + shared tmux bindings.
     # Each profile gets its own FIFO keyed by profile name so multiple sidebars
     # can coexist.  The tmux binding dynamically resolves the FIFO from the
     # current session name at trigger time (no overwrite on second sidebar).
-    _fifo_profile = profile.name
+    _fifo_profile = runtime_key
     fifo_fd = _create_fastjump_fifo(_fifo_profile)
     _tmux_session_name: str | None = None
     if tmux_session is not None:
-        _tmux_session_name = f"hq-{profile.name}"
-        _register_tmux_bindings(_tmux_session_name)
+        _tmux_session_name = f"hq-{runtime_key}"
+        _register_tmux_bindings(_tmux_session_name, state.switch_key)
     elif state.multi_mode and state.tmux_sessions:
         for pname in state.tmux_sessions:
             _tmux_session_name = f"hq-{pname}"
-            _register_tmux_bindings(_tmux_session_name)
+            _register_tmux_bindings(_tmux_session_name, None)
             break
 
     # Put terminal in cbreak mode so keypresses are captured immediately
@@ -2619,12 +2905,13 @@ def run_sidebar(profile: Profile, *, all_profiles: list[Profile] | None = None) 
     # for Rich rendering. Raw mode breaks Rich output (\n → \r\n lost).
     fd = sys.stdin.fileno()
     old_settings = termios.tcgetattr(fd)
+    monitor = _SidebarMonitor(profile, tmux_session, poller, all_profiles, state.tmux_sessions)
     try:
         tty.setcbreak(fd)
         with Live(
             render_sidebar(profile, state),
             screen=True,
-            refresh_per_second=4,
+            auto_refresh=False,
         ) as live:
             state._last_marquee = time.monotonic()
             while True:
@@ -2647,7 +2934,7 @@ def run_sidebar(profile: Profile, *, all_profiles: list[Profile] | None = None) 
                                 try:
                                     wins = tmux_session.windows.filter(window_name=prev)
                                     for win in wins:
-                                        win.select()
+                                        tmux_session.select_window(win.window_id)
                                         break
                                 except Exception:
                                     pass
@@ -2665,7 +2952,11 @@ def run_sidebar(profile: Profile, *, all_profiles: list[Profile] | None = None) 
                                                 break
                                         break
                             state._dirty = True
-                    elif signal:
+                    elif signal == "p" and not state.multi_mode:
+                        if state.mode == SidebarMode.PROJECT_LIST:
+                            _focus_left_pane()
+                            handle_key(chr(ord(state.switch_key[-1]) - ord("a") + 1), state, profile, tmux_session)
+                    elif signal == "f":
                         # Fast-jump: activate hint mode as if 'f' was pressed locally
                         _focus_left_pane()
                         handle_key("f", state, profile, tmux_session)
@@ -2680,6 +2971,14 @@ def run_sidebar(profile: Profile, *, all_profiles: list[Profile] | None = None) 
                         more = select.select([fd], [], [], 0.05)
                         if more[0]:
                             ch += os.read(fd, 10)
+                    # Read a whole UTF-8 character (Czech names included).
+                    if ch[0] >= 0xC2:
+                        size = 2 if ch[0] < 0xE0 else 3 if ch[0] < 0xF0 else 4
+                        while len(ch) < size and select.select([fd], [], [], 0.05)[0]:
+                            chunk = os.read(fd, 1)
+                            if not chunk:
+                                break
+                            ch += chunk
                     key = ch.decode("utf-8", errors="replace")
                     # Map common escape sequences to readchar constants
                     if key == "\x1b[A":
@@ -2695,23 +2994,15 @@ def run_sidebar(profile: Profile, *, all_profiles: list[Profile] | None = None) 
                     elif key == "\r":
                         key = "\r"
 
-                    if key == "q" and state.mode not in (SidebarMode.RENAME_INPUT, SidebarMode.CONFIRM_DELETE):
+                    if key == "q" and state.mode not in (SidebarMode.RENAME_INPUT, SidebarMode.CONFIRM_DELETE, SidebarMode.SESSION_SWITCHER):
                         # D-13: exit the Live context; tmux session and agents keep running
                         break
                     handle_key(key, state, profile, tmux_session)
 
-                # Poll event files every 2 seconds (D-01)
-                now = time.monotonic()
-                if now - last_poll >= POLL_INTERVAL:
-                    if state.multi_mode:
-                        _poll_multi_mode(state, all_profiles, poller)  # type: ignore[arg-type]
-                    else:
-                        _prune_dead_windows(state, tmux_session)
-                        state.agent_statuses = poller.poll(state.active_windows, tmux_session)
-                        _prune_dead_agents(state, tmux_session)
+                # Monitoring never blocks keyboard input or rendering.
+                if monitor.tick(state):
                     collect_ai_names(state)
-                    last_poll = now
-                    state._dirty = True  # poll may have changed statuses/windows
+                    state._dirty = True
 
                 # Advance marquee tick only once per second instead of every loop
                 # iteration. This makes scrolling readable and reduces CPU.
@@ -2723,9 +3014,10 @@ def run_sidebar(profile: Profile, *, all_profiles: list[Profile] | None = None) 
 
                 # Only re-render when something changed
                 if state._dirty:
-                    live.update(render_sidebar(profile, state))
+                    live.update(render_sidebar(profile, state), refresh=True)
                     state._dirty = False
     finally:
+        monitor.close()
         termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
         # Clear PID file first so is_instance_running returns False immediately
         # after the sidebar exits, even if subsequent cleanup raises.
@@ -2733,7 +3025,7 @@ def run_sidebar(profile: Profile, *, all_profiles: list[Profile] | None = None) 
         # Clean up this profile's FIFO, then unbind tmux keys only if no
         # other sidebar is still running (checked inside _unregister).
         _cleanup_fastjump_fifo(fifo_fd, _fifo_profile)
-        _unregister_tmux_bindings()
+        _unregister_tmux_bindings(None if state.multi_mode else state.switch_key)
         # Persist labels on quit so manual names survive restarts
         save_session_labels(state.session_labels, state.manual_labels, state.profile_name)
 
@@ -2759,7 +3051,8 @@ def _rebuild_active_windows_multi(
                 pname = wname[len("__hq_new__"):]
                 if pname in project_names:
                     state.active_windows[full_key] = pname
-                    agent_type = _detect_agent_type_from_pane(win)
+                    agent_type = (None if full_key in state.window_agent_types
+                                  else _detect_agent_type_from_pane(win))
                     if agent_type:
                         state.window_agent_types[full_key] = agent_type
                 continue
@@ -2767,7 +3060,8 @@ def _rebuild_active_windows_multi(
                 pname = wname.split(":", 1)[0]
                 if pname in project_names:
                     state.active_windows[full_key] = pname
-                    agent_type = _detect_agent_type_from_pane(win)
+                    agent_type = (None if full_key in state.window_agent_types
+                                  else _detect_agent_type_from_pane(win))
                     if agent_type:
                         state.window_agent_types[full_key] = agent_type
     except Exception:
@@ -2784,7 +3078,8 @@ def _poll_multi_mode(
     for prof in all_profiles:
         ts = state.tmux_sessions.get(prof.name)
         if ts is not None:
-            # Prune dead windows for this profile
+            # Discover windows created from a separate project view too.
+            _rebuild_active_windows_multi(state, prof, ts)
             _prune_dead_windows_multi(state, prof, ts)
         # Collect windows for this profile
         prefix = f"{prof.name}/"
@@ -2810,6 +3105,7 @@ def _prune_dead_windows_multi(
     state: SidebarState,
     profile: Profile,
     tmux_session: object,
+    *, live_names: set[str] | None = None,
 ) -> None:
     """Remove dead windows for a specific profile in multi-mode.
 
@@ -2818,10 +3114,11 @@ def _prune_dead_windows_multi(
     if tmux_session is None:
         return
     prefix = f"{profile.name}/"
-    try:
-        live_names = {win.window_name for win in tmux_session.windows}  # type: ignore[attr-defined]
-    except Exception:
-        return
+    if live_names is None:
+        try:
+            live_names = {win.window_name for win in tmux_session.windows}  # type: ignore[attr-defined]
+        except Exception:
+            return
 
     now = time.monotonic()
 
@@ -2833,6 +3130,8 @@ def _prune_dead_windows_multi(
         if bare_name not in live_names:
             if wkey not in state.dead_since:
                 state.dead_since[wkey] = now
+            # See _prune_dead_windows: a vanished window has no live status.
+            state.agent_statuses[wkey] = AgentStatus.OFFLINE
         else:
             # Window is alive in tmux. Only clear the dead_since anchor if it was
             # set because the tmux window vanished — NOT if it was set by
@@ -2854,6 +3153,7 @@ def _prune_dead_windows_multi(
         del state.active_windows[wkey]
         del state.dead_since[wkey]
         state.window_agent_types.pop(wkey, None)
+        state.agent_statuses.pop(wkey, None)
         # Preserve manual labels — they represent permanent user intent and must
         # survive window disappearance so they reload correctly on next restart.
         if wkey not in state.manual_labels:

@@ -22,6 +22,10 @@ class _HQGroup(typer.core.TyperGroup):
                 ctx.ensure_object(dict)
                 ctx.obj = {"profile_name": maybe_cmd}
                 args = list(args[1:])
+                if args and not args[0].startswith("-"):
+                    ctx.obj["project_name"] = args.pop(0)
+                if args and not args[0].startswith("-"):
+                    raise click.UsageError("Expected hq PROFILE [PROJECT]", ctx)
         return super().parse_args(ctx, args)
 
 
@@ -55,7 +59,7 @@ def main(
     """HQ - Agent Session Headquarters
 
     Run without arguments to pick a profile interactively.
-    Run with a profile name to launch directly: hq PERSONAL
+    Run with a profile and optional project: hq PERSONAL [PROJECT]
     """
     if ctx.invoked_subcommand is not None:
         return
@@ -69,7 +73,10 @@ def main(
     else:
         from hq.launcher import launch_profile
 
-        launch_profile(profile_name)
+        if ctx.obj.get("project_name") is not None:
+            launch_profile(profile_name, project_name=ctx.obj["project_name"])
+        else:
+            launch_profile(profile_name)
 
 
 @app.command()
@@ -130,6 +137,7 @@ def inspect(
 def _sidebar_cmd(
     profile_name: Annotated[Optional[str], typer.Argument(help="Profile to display")] = None,
     all_profiles: Annotated[bool, typer.Option("--all", help="Show all profiles")] = False,
+    project: Annotated[Optional[str], typer.Option("--project", help="Limit to one project")] = None,
 ) -> None:
     """Internal: run the sidebar TUI for a profile. Called by the launcher."""
     from hq.config import find_profile, load_config_or_exit
@@ -150,7 +158,18 @@ def _sidebar_cmd(
         if profile is None:
             console.print(f"[red]Error:[/] Profile {profile_name.upper()} not found.")
             raise typer.Exit(1)
-        run_sidebar(profile)
+        if project is not None:
+            from hq.scope import project_key, select_project
+            try:
+                selected = select_project(profile, project)
+            except ValueError as exc:
+                console.print(f"[red]Error:[/] {exc}")
+                raise typer.Exit(1)
+            key = project_key(profile, selected)
+            scoped = profile.model_copy(update={"projects": [selected]})
+            run_sidebar(scoped, runtime_key=key)
+        else:
+            run_sidebar(profile)
 
 
 def entry_point() -> None:

@@ -66,6 +66,7 @@ Bare `hq` (no profile name) shows an interactive picker. With 2+ profiles, picke
 ```
 hq                          Interactive profile picker
 hq <PROFILE>                Launch (or focus existing window for) a profile
+hq <PROFILE> <PROJECT>      Open a separate window limited to one project
 hq doctor                   Verify iTerm2, tmux, API, and dependencies
 hq stop <PROFILE>           Terminate all agents in a profile and kill its tmux session
 hq inspect <project>        Show effective Claude config for a project: CLAUDE.md
@@ -112,8 +113,22 @@ The sidebar is a Rich TUI that shows projects and their live agent sessions for 
 | `n`       | Auto-name session via background Claude                   |
 | `f`       | Fast-jump: shows letter hints, press one to jump          |
 | `d`       | Delete selected session or project                        |
+| `Ctrl+P`  | Search open sessions across projects (single-profile mode) |
 | `]`       | Quick-switch back to previously active session            |
 | `q`       | Quit sidebar (does **not** kill agents)                   |
+
+In single-profile mode, press **Ctrl+P** from the agent pane or sidebar to
+search open sessions by project and session name. Matching ignores case and
+accents; multiple words can match different parts of the name. With an empty
+query, sessions appear in most-recently-used order, with the current session
+last. History is collected during the current HQ run. Use ↑/↓ and Enter to
+switch and return focus to the agent, or Esc to cancel. Ctrl+F fast-jump and
+Ctrl+] previous-session switching are unchanged.
+
+Ctrl+P replaces the terminal's previous-history action inside HQ. To choose
+another shortcut, add `session_switch_key: C-g` at the top level of config.yaml
+before the next sidebar launch (default: `C-p`). This does not change existing
+running sidebars. Reserved terminal keys and Ctrl+F cannot be assigned.
 
 To stop the agents and tear down the tmux session, run `hq stop <PROFILE>` from any terminal.
 
@@ -123,7 +138,17 @@ Each profile gets a dedicated tmux session named `hq-<PROFILE>`. New agent sessi
 
 - Closing the iTerm2 window keeps agents running — relaunch with `hq <PROFILE>` to reattach.
 - `hq stop <PROFILE>` walks the process tree, terminates every agent (and its children), and kills the tmux session.
-- Only one HQ window per profile exists at a time; relaunching focuses the existing window instead of opening a duplicate.
+- One full-profile window and one window per project can coexist; repeating the same command focuses its existing window.
+
+For a wide monitor, run `hq PERSONAL hq` and `hq PERSONAL dotfiles` and place
+the windows side by side. Use a registered project name or its relative path;
+quote names containing spaces. Each window's sidebar and Ctrl+P search show only
+that project's sessions. The tmux sessions share agent windows with the full
+profile, but select the visible session independently. Closing a window keeps
+agents running; repeat its command to reattach. `hq stop PERSONAL` stops the full
+profile and all its project views. Manual session labels are saved separately
+for each view. Project registration is managed in the full-profile window or
+with `hq project` commands.
 
 Out of the box the configured agents are `claude` and `codex` — whichever CLIs are on your `PATH`. Resume support reads `~/.claude/projects/*.jsonl` and passes `--resume <session_id>` to Claude.
 

@@ -46,8 +46,8 @@ class TestProjectClaudeDir:
     def test_path_conversion_slashes_to_dashes(self):
         from hq.sessions import project_claude_dir, CLAUDE_PROJECTS_DIR
 
-        result = project_claude_dir("/Users/miro/Workspace/PERSONAL/hq")
-        expected = CLAUDE_PROJECTS_DIR / "-Users-miro-Workspace-PERSONAL-hq"
+        result = project_claude_dir("/Users/miro/Personal/hq")
+        expected = CLAUDE_PROJECTS_DIR / "-Users-miro-Personal-hq"
         assert result == expected
 
     def test_path_conversion_simple(self):

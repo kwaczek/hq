@@ -46,10 +46,10 @@ class TestBuildAgentCommand:
 
         result = build_agent_command(
             "run {project_path} --resume {session_id}",
-            project_path="/Users/miro/Workspace/PERSONAL/my-proj",
+            project_path="/Users/miro/Personal/my-proj",
             session_id="deadbeef-1234",
         )
-        assert result == "run /Users/miro/Workspace/PERSONAL/my-proj --resume deadbeef-1234"
+        assert result == "run /Users/miro/Personal/my-proj --resume deadbeef-1234"
 
     def test_command_without_placeholders_unchanged(self):
         from hq.agents import build_agent_command

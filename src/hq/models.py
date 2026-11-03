@@ -67,6 +67,15 @@ class Agent(BaseModel):
 class HQConfig(BaseModel):
     """Root configuration schema for ~/.config/hq/config.yaml."""
 
+    session_switch_key: str = "C-p"
+
+    @field_validator("session_switch_key")
+    @classmethod
+    def validate_session_switch_key(cls, value: str) -> str:
+        if not re.fullmatch(r"C-[a-z]", value) or value in {"C-f", "C-c", "C-d", "C-h", "C-i", "C-j", "C-m", "C-o", "C-q", "C-s", "C-z"}:
+            raise ValueError("Use C-<letter>, excluding reserved terminal keys c/d/f/h/i/j/m/o/q/s/z")
+        return value
+
     schema_version: int = 1
     profiles: list[Profile] = []
     agents: list[Agent] = [

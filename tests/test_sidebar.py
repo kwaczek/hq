@@ -1606,7 +1606,7 @@ class TestManualLabelPersistence:
         from hq.naming import load_session_labels, save_session_labels
 
         labels_file = tmp_path / "session_labels.json"
-        with patch.object(naming_mod, "_LABELS_FILE", labels_file):
+        with patch.object(naming_mod, "_LEGACY_LABELS_FILE", labels_file):
             # Simulate session 1: user renames a session and quits
             save_session_labels(
                 {"myproj:abc123": "auth fix", "myproj:def456": "last msg"},
@@ -1637,7 +1637,7 @@ class TestManualLabelPersistence:
         from hq.naming import load_session_labels, save_session_labels
 
         labels_file = tmp_path / "session_labels.json"
-        with patch.object(naming_mod, "_LABELS_FILE", labels_file):
+        with patch.object(naming_mod, "_LEGACY_LABELS_FILE", labels_file):
             # Simulate: user renamed a session, labels saved
             save_session_labels(
                 {"myproj:abc123": "auth fix", "other:xyz": "auto topic"},
@@ -1671,7 +1671,7 @@ class TestManualLabelPersistence:
         from hq.naming import load_session_labels, save_session_labels
 
         labels_file = tmp_path / "session_labels.json"
-        with patch.object(naming_mod, "_LABELS_FILE", labels_file):
+        with patch.object(naming_mod, "_LEGACY_LABELS_FILE", labels_file):
             # Session 1: user renames, quits
             save_session_labels(
                 {"myproj:abc123": "auth fix"},
@@ -3426,7 +3426,10 @@ class TestDeadSessionRelaunch:
             handle_key("\r", state, profile, tmux_session=mock_tmux)
 
         mock_launch.assert_not_called()
-        mock_win.select.assert_called_once()
+        # Target the window through the session ($sid:@wid). A bare @wid target
+        # is ambiguous once the window is shared by grouped project-view sessions.
+        mock_tmux.select_window.assert_called_once_with(mock_win.window_id)
+        mock_win.select.assert_not_called()
 
 
 class TestFindSessionForWindow:
@@ -4115,17 +4118,18 @@ class TestTmuxBindingsNoSyntaxError:
         with patch.object(_sp, "run") as mock_run:
             _register_tmux_bindings("hq-TEST")
 
-        assert mock_run.call_count == 2  # C-f and C-]
+        assert mock_run.call_count == 3  # C-f, C-], and C-p
         for call in mock_run.call_args_list:
             args = call[0][0]
             run_shell_arg = args[6]  # [tmux, bind-key, -n, KEY, if-shell, COND, ACTION, FALLBACK]
             assert "#{s/^hq-//:session_name}" in run_shell_arg
             assert "$(echo" not in run_shell_arg  # no shell command substitution
 
-    def test_registered_binding_parses_without_syntax_error(self) -> None:
-        """Actually register the binding via tmux and confirm it's accepted."""
+    def test_registered_binding_parses_without_syntax_error(self, monkeypatch) -> None:
+        """Register only on a private socket, never on the user's tmux server."""
         import shutil
         import subprocess as _sp
+        import tempfile
 
         if shutil.which("tmux") is None:
             import pytest
@@ -4133,17 +4137,27 @@ class TestTmuxBindingsNoSyntaxError:
 
         from hq.sidebar import _register_tmux_bindings
 
-        try:
-            _register_tmux_bindings("hq-TEST")
-            for key in ("C-f", "C-]"):
-                result = _sp.run(
-                    ["tmux", "list-keys", "-T", "root"],
-                    capture_output=True, text=True, timeout=2,
-                )
-                assert f"C-{key[-1]}" in result.stdout or f" {key} " in result.stdout
-        finally:
-            for key in ("C-f", "C-]"):
-                _sp.run(["tmux", "unbind-key", "-n", key],
+        real_run = _sp.run
+        # Keep the Unix socket path short enough for macOS.
+        with tempfile.TemporaryDirectory(prefix="hq-tmux-", dir="/tmp") as folder:
+            socket = str(Path(folder) / "s")
+
+            def isolated_run(args, **kwargs):
+                if args[0] == "tmux":
+                    args = ["tmux", "-S", socket, *args[1:]]
+                return real_run(args, **kwargs)
+
+            monkeypatch.setattr(_sp, "run", isolated_run)
+            try:
+                _sp.run(["tmux", "new-session", "-d", "-s", "hq-TEST"],
+                        check=True, capture_output=True, timeout=5)
+                _register_tmux_bindings("hq-TEST")
+                result = _sp.run(["tmux", "list-keys", "-T", "root"],
+                                 check=True, capture_output=True, text=True, timeout=2)
+                for key in ("C-f", "C-]", "C-p"):
+                    assert key in result.stdout
+            finally:
+                _sp.run(["tmux", "kill-server"],
                         stdout=_sp.DEVNULL, stderr=_sp.DEVNULL, timeout=2)
 
 
