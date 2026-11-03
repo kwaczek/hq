@@ -17,6 +17,9 @@ from hq.status import (
     StatusPoller,
     _EVENT_TO_STATUS,
     _STATUS_HOOK_EVENTS,
+    LazyPpidMap,
+    ShellAgentCache,
+    _descendant_pids,
     _find_agent_child,
     _install_bundled_hook,
     ensure_status_hooks,
@@ -383,30 +386,303 @@ def test_get_other_profile_summaries_returns_empty_on_exception() -> None:
     assert result == []
 
 
+def _mock_tmux_server(lines: list[str]) -> MagicMock:
+    """Server whose ``cmd('list-panes', ...)`` returns the given stdout lines."""
+    server = MagicMock()
+    server.cmd.return_value.stdout = lines
+    return server
+
+
 def test_get_other_profile_summaries_excludes_own_profile() -> None:
     """get_other_profile_summaries() excludes own profile (case-insensitive)."""
-    mock_server = MagicMock()
-    mock_session = MagicMock()
-    mock_session.session_name = "hq-PERSONAL"
-    mock_server.sessions = [mock_session]
+    server = _mock_tmux_server(["hq-PERSONAL\tmy-app:abc\t1\t100"])
 
-    with patch("libtmux.Server", return_value=mock_server):
-        result = get_other_profile_summaries("PERSONAL")
+    with patch("libtmux.Server", return_value=server), \
+            patch("hq.status._find_agent_child") as find:
+        result = get_other_profile_summaries("PERSONAL", ShellAgentCache())
 
     assert result == []
+    find.assert_not_called()
 
 
 def test_get_other_profile_summaries_excludes_own_profile_case_insensitive() -> None:
     """get_other_profile_summaries() excludes own profile case-insensitively."""
-    mock_server = MagicMock()
-    mock_session = MagicMock()
-    mock_session.session_name = "hq-personal"
-    mock_server.sessions = [mock_session]
+    server = _mock_tmux_server(["hq-personal\tmy-app:abc\t1\t100"])
 
-    with patch("libtmux.Server", return_value=mock_server):
-        result = get_other_profile_summaries("PERSONAL")
+    with patch("libtmux.Server", return_value=server):
+        result = get_other_profile_summaries("PERSONAL", ShellAgentCache())
 
     assert result == []
+
+
+def test_get_other_profile_summaries_counts_other_profile(tmp_path: Path) -> None:
+    """Counts agent statuses of the other profile from one list-panes call.
+
+    Skips the __hq_welcome__ sentinel, inactive panes, non-hq sessions,
+    --PROJECT-- views and windows without an agent.
+    """
+    server = _mock_tmux_server([
+        "hq-WORK\t__hq_welcome__\t1\t10",
+        "hq-WORK\tapi:aaa\t1\t11",       # agent 111 -> WORKING
+        "hq-WORK\tweb:bbb\t1\t12",       # agent 112 -> IDLE
+        "hq-WORK\tweb:bbb\t0\t13",       # inactive pane, ignored
+        "hq-WORK\tshell:ccc\t1\t14",     # plain shell, no agent
+        "hq-WORK--PROJECT--api\tapi:aaa\t1\t11",
+        "hq-PERSONAL\tmine:ddd\t1\t15",
+        "scratch\tbash\t1\t16",
+    ])
+    agents = {11: 111, 12: 112}
+    (tmp_path / "111.json").write_text(json.dumps({"event": "UserPromptSubmit"}))
+    (tmp_path / "112.json").write_text(json.dumps({"event": "Stop"}))
+
+    with patch("libtmux.Server", return_value=server), \
+            patch("hq.status.EVENTS_DIR", tmp_path), \
+            patch("hq.status._build_ppid_map", return_value={}), \
+            patch("hq.status._find_agent_child", side_effect=lambda pid, m=None: agents.get(pid)) as find, \
+            patch("psutil.pid_exists", return_value=True):
+        result = get_other_profile_summaries("PERSONAL", ShellAgentCache())
+
+    assert [r["name"] for r in result] == ["WORK"]
+    counts = result[0]["counts"]
+    assert counts[AgentStatus.WORKING] == 1
+    assert counts[AgentStatus.IDLE] == 1
+    assert counts[AgentStatus.WAITING] == 0
+    assert sorted(c.args[0] for c in find.call_args_list) == [11, 12, 14]
+    assert server.cmd.call_count == 1
+
+
+def test_get_other_profile_summaries_second_call_does_not_rescan(tmp_path: Path) -> None:
+    """Second poll cycle: cached agents and negative entries mean zero tree walks."""
+    server = _mock_tmux_server([
+        "hq-WORK\tapi:aaa\t1\t11",
+        "hq-WORK\tshell:ccc\t1\t14",
+    ])
+    (tmp_path / "111.json").write_text(json.dumps({"event": "Stop"}))
+    cache = ShellAgentCache()
+
+    with patch("libtmux.Server", return_value=server), \
+            patch("hq.status.EVENTS_DIR", tmp_path), \
+            patch("hq.status._build_ppid_map", return_value={}) as build, \
+            patch("hq.status._find_agent_child", side_effect=lambda pid, m=None: {11: 111}.get(pid)) as find, \
+            patch("psutil.pid_exists", return_value=True):
+        first = get_other_profile_summaries("PERSONAL", cache)
+        assert find.call_count == 2
+        assert build.call_count == 1  # one snapshot shared by both lookups
+        second = get_other_profile_summaries("PERSONAL", cache)
+
+    assert find.call_count == 2  # no new scans
+    assert build.call_count == 1
+    assert first == second
+    assert second[0]["counts"][AgentStatus.IDLE] == 1
+
+
+def test_get_other_profile_summaries_skips_malformed_lines() -> None:
+    """Lines with the wrong field count or non-numeric PIDs are ignored."""
+    server = _mock_tmux_server([
+        "garbage",
+        "hq-WORK\tapi:aaa\t1\tnot-a-pid",
+        "hq-WORK\tweb:bbb\t1",
+        "hq-WORK\tok:eee\t1\t14",
+    ])
+    with patch("libtmux.Server", return_value=server), \
+            patch("hq.status._build_ppid_map", return_value={}), \
+            patch("hq.status._find_agent_child", return_value=None) as find:
+        result = get_other_profile_summaries("PERSONAL", ShellAgentCache())
+
+    assert result == [{"name": "WORK", "counts": {s: 0 for s in AgentStatus}}]
+    assert [c.args[0] for c in find.call_args_list] == [14]
+
+
+# ---------------------------------------------------------------------------
+# Process-tree helpers: _descendant_pids, _find_agent_child, LazyPpidMap
+# ---------------------------------------------------------------------------
+
+#   1 (launchd)
+#   └─ 10 (tmux server)
+#      ├─ 20 (shell A) ─ 30 (claude) ─ 40 (helper)
+#      └─ 21 (shell B)
+_PPID_MAP = {10: 1, 20: 10, 21: 10, 30: 20, 40: 30, 99: 1}
+
+
+def test_descendant_pids_walks_whole_subtree_breadth_first() -> None:
+    assert _descendant_pids(20, _PPID_MAP) == [30, 40]
+    assert _descendant_pids(10, _PPID_MAP) == [20, 21, 30, 40]
+
+
+def test_descendant_pids_empty_for_leaf_or_unknown() -> None:
+    assert _descendant_pids(21, _PPID_MAP) == []
+    assert _descendant_pids(12345, _PPID_MAP) == []
+
+
+def _fake_process_factory(cmdlines: dict[int, list[str]]):
+    def factory(pid: int) -> MagicMock:
+        if pid not in cmdlines:
+            raise psutil_mod.NoSuchProcess(pid)
+        proc = MagicMock()
+        proc.pid = pid
+        proc.cmdline.return_value = cmdlines[pid]
+        return proc
+    return factory
+
+
+import psutil as psutil_mod  # noqa: E402
+
+
+def test_find_agent_child_with_ppid_map_does_not_scan() -> None:
+    """With a ppid map, the agent is found from the map; children() is never called."""
+    cmdlines = {30: ["node", "/usr/local/bin/claude"], 40: ["sh", "-c", "sleep 1"]}
+    with patch("hq.status.psutil.Process", side_effect=_fake_process_factory(cmdlines)) as proc:
+        assert _find_agent_child(20, _PPID_MAP) == 30
+        assert _find_agent_child(21, _PPID_MAP) is None
+    for call in proc.return_value.method_calls:
+        assert call[0] != "children"
+
+
+def test_find_agent_child_with_ppid_map_unknown_shell_returns_none() -> None:
+    """A shell PID missing from the snapshot returns None without touching psutil."""
+    with patch("hq.status.psutil.Process") as proc:
+        assert _find_agent_child(555, _PPID_MAP) is None
+    proc.assert_not_called()
+
+
+def test_find_agent_child_with_ppid_map_skips_vanished_processes() -> None:
+    """A descendant that exits mid-walk is skipped, the walk continues."""
+    cmdlines = {40: ["codex"]}  # 30 vanished
+    with patch("hq.status.psutil.Process", side_effect=_fake_process_factory(cmdlines)):
+        assert _find_agent_child(20, _PPID_MAP) == 40
+
+
+def test_find_agent_child_without_map_falls_back_to_children() -> None:
+    """Legacy path (no map): psutil.Process(shell).children(recursive=True)."""
+    child = MagicMock(pid=30)
+    child.cmdline.return_value = ["claude"]
+    proc = MagicMock()
+    proc.children.return_value = [child]
+    with patch("hq.status.psutil.Process", return_value=proc):
+        assert _find_agent_child(20) == 30
+    proc.children.assert_called_once_with(recursive=True)
+
+
+def test_lazy_ppid_map_builds_once_and_only_on_demand() -> None:
+    with patch("hq.status._build_ppid_map", return_value={1: 0}) as build:
+        lazy = LazyPpidMap()
+        build.assert_not_called()
+        assert lazy() == {1: 0}
+        assert lazy() == {1: 0}
+    assert build.call_count == 1
+
+
+def test_lazy_ppid_map_caches_failure_too() -> None:
+    """If the snapshot cannot be built, don't retry within the same cycle."""
+    with patch("hq.status._build_ppid_map", return_value=None) as build:
+        lazy = LazyPpidMap()
+        assert lazy() is None
+        assert lazy() is None
+    assert build.call_count == 1
+
+
+# ---------------------------------------------------------------------------
+# ShellAgentCache
+# ---------------------------------------------------------------------------
+
+
+def test_shell_agent_cache_positive_hit_only_checks_pid_exists() -> None:
+    cache = ShellAgentCache()
+    with patch("hq.status._find_agent_child", return_value=30) as find, \
+            patch("psutil.pid_exists", return_value=True):
+        assert cache.resolve(20) == 30
+        assert cache.resolve(20) == 30
+        assert cache.resolve(20) == 30
+    assert find.call_count == 1
+
+
+def test_shell_agent_cache_evicts_dead_agent_and_rescans() -> None:
+    cache = ShellAgentCache()
+    with patch("hq.status._find_agent_child", side_effect=[30, 31]) as find, \
+            patch("psutil.pid_exists", side_effect=[False]):
+        assert cache.resolve(20) == 30
+        assert cache.resolve(20) == 31  # old agent gone -> rescan finds the new one
+    assert find.call_count == 2
+
+
+def test_shell_agent_cache_negative_entry_blocks_rescan_until_ttl() -> None:
+    cache = ShellAgentCache(negative_ttl=30.0)
+    clock = [1000.0]
+    with patch("hq.status.time.monotonic", side_effect=lambda: clock[0]), \
+            patch("hq.status._find_agent_child", side_effect=[None, None, 30]) as find:
+        assert cache.resolve(20) is None
+        clock[0] += 2
+        assert cache.resolve(20) is None  # served from negative cache
+        assert find.call_count == 1
+        clock[0] += 29  # 31 s after the miss -> expired
+        assert cache.resolve(20) is None
+        assert find.call_count == 2
+        clock[0] += 31
+        assert cache.resolve(20) == 30
+    assert find.call_count == 3
+
+
+def test_shell_agent_cache_passes_shared_map_to_finder() -> None:
+    cache = ShellAgentCache()
+    snapshot = {20: 10}
+    with patch("hq.status._find_agent_child", return_value=None) as find:
+        cache.resolve(20, lambda: snapshot)
+    find.assert_called_once_with(20, snapshot)
+
+
+def test_shell_agent_cache_retain_drops_gone_shells() -> None:
+    cache = ShellAgentCache()
+    with patch("hq.status._find_agent_child", side_effect=[30, None]), \
+            patch("psutil.pid_exists", return_value=True):
+        cache.resolve(20)
+        cache.resolve(21)
+    cache.retain({21})
+    assert 20 not in cache._agent_by_shell
+    assert 21 in cache._no_agent_until
+    cache.retain(set())
+    assert cache._agent_by_shell == {} and cache._no_agent_until == {}
+
+
+# ---------------------------------------------------------------------------
+# StatusPoller shares one ppid snapshot per poll()
+# ---------------------------------------------------------------------------
+
+
+def _mock_tmux_session(windows: dict[str, str]) -> MagicMock:
+    wins = []
+    for name, pid in windows.items():
+        win = MagicMock()
+        win.window_name = name
+        win.active_pane.pane_pid = pid
+        wins.append(win)
+    session = MagicMock()
+    session.windows = wins
+    return session
+
+
+def test_poll_builds_ppid_map_once_for_all_uncached_windows(tmp_path: Path) -> None:
+    poller = StatusPoller(events_dir=tmp_path)
+    session = _mock_tmux_session({"a:1": "11", "b:2": "12", "c:3": "13"})
+    snapshot = {11: 1, 12: 1, 13: 1}
+    with patch("hq.status._build_ppid_map", return_value=snapshot) as build, \
+            patch("hq.status._find_agent_child", side_effect=lambda pid, m=None: {11: 111}.get(pid)) as find, \
+            patch("psutil.pid_exists", return_value=True):
+        result = poller.poll({"a:1": "a", "b:2": "b", "c:3": "c"}, session)
+
+    assert build.call_count == 1
+    assert all(call.args[1] is snapshot for call in find.call_args_list)
+    assert result["a:1"] == AgentStatus.IDLE  # agent found, no event file yet
+    assert result["b:2"] == AgentStatus.OFFLINE
+    assert poller._pid_cache == {"a:1": 111}
+
+
+def test_poll_does_not_build_ppid_map_when_all_windows_cached(tmp_path: Path) -> None:
+    poller = StatusPoller(events_dir=tmp_path)
+    poller._pid_cache = {"a:1": 111}
+    with patch("hq.status._build_ppid_map") as build, \
+            patch("psutil.pid_exists", return_value=True):
+        poller.poll({"a:1": "a"}, _mock_tmux_session({"a:1": "11"}))
+    build.assert_not_called()
 
 
 # ---------------------------------------------------------------------------

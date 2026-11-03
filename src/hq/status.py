@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import importlib.resources
 import json
+import time
+from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -147,26 +150,165 @@ def ensure_status_hooks() -> None:
 
 KNOWN_AGENT_BINARIES: tuple[str, ...] = ("claude", "codex")
 
+# How long a "this shell has no agent" answer stays valid before rescanning.
+NEGATIVE_CACHE_TTL_SECONDS = 30.0
 
-def _find_agent_child(shell_pid: int) -> int | None:
-    """Walk psutil child process tree from shell PID to find any known agent process.
+PpidMap = dict[int, int]
+
+
+def _build_ppid_map() -> PpidMap | None:
+    """Snapshot pid -> ppid for every process on the system in one pass.
+
+    On macOS psutil has no cheap per-process children lookup: every
+    ``Process.children()`` call internally rebuilds this exact map by issuing
+    one ``proc_kinfo_oneshot`` syscall per PID (~35 ms for ~1200 processes).
+    Building it once per poll cycle and sharing it turns N scans into one.
+
+    Uses psutil's private ``_ppid_map`` when available (same code path psutil
+    itself uses), falls back to ``process_iter``. Returns None if neither works
+    so callers can fall back to ``children(recursive=True)``.
+    """
+    builder = getattr(psutil, "_ppid_map", None)
+    if builder is not None:
+        try:
+            return dict(builder())
+        except Exception:
+            pass
+    try:
+        result: PpidMap = {}
+        for proc in psutil.process_iter(["ppid"]):
+            ppid = proc.info.get("ppid")
+            if ppid is not None:
+                result[proc.pid] = ppid
+        return result
+    except Exception:
+        return None
+
+
+class LazyPpidMap:
+    """Build the ppid map at most once, and only if somebody actually asks for it.
+
+    One instance is created per poll cycle; windows served from cache never
+    trigger the (expensive) build.
+    """
+
+    def __init__(self) -> None:
+        self._map: PpidMap | None = None
+        self._built = False
+
+    def __call__(self) -> PpidMap | None:
+        if not self._built:
+            self._map = _build_ppid_map()
+            self._built = True
+        return self._map
+
+
+def _descendant_pids(root_pid: int, ppid_map: PpidMap) -> list[int]:
+    """Return all descendants of root_pid (breadth-first) using a pid->ppid map."""
+    children_of: dict[int, list[int]] = defaultdict(list)
+    for pid, ppid in ppid_map.items():
+        children_of[ppid].append(pid)
+    result: list[int] = []
+    seen = {root_pid}
+    queue = [root_pid]
+    while queue:
+        current = queue.pop(0)
+        for child in children_of.get(current, ()):
+            if child in seen:
+                continue  # defensive: cycles can't happen, but never loop forever
+            seen.add(child)
+            result.append(child)
+            queue.append(child)
+    return result
+
+
+def _is_agent_process(proc: psutil.Process) -> bool:
+    try:
+        cmd = " ".join(proc.cmdline()).lower()
+    except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+        return False
+    return any(binary in cmd for binary in KNOWN_AGENT_BINARIES)
+
+
+def _find_agent_child(shell_pid: int, ppid_map: PpidMap | None = None) -> int | None:
+    """Walk the process tree below shell_pid to find any known agent process.
 
     Detects processes with any of KNOWN_AGENT_BINARIES (e.g. 'claude', 'codex') in cmdline.
     Returns the agent process PID, or None if not found.
+
+    ``ppid_map`` is an optional pid->ppid snapshot (see _build_ppid_map). When
+    given, the tree is walked from the map and no system-wide process scan is
+    performed. Without it, psutil's ``children(recursive=True)`` is used, which
+    on macOS costs one full process-table scan per call.
     Wraps all psutil calls in try/except for NoSuchProcess/AccessDenied.
     """
+    if ppid_map is not None:
+        if shell_pid not in ppid_map:
+            return None  # shell is gone (or map predates it); don't fall back to a scan
+        for pid in _descendant_pids(shell_pid, ppid_map):
+            try:
+                proc = psutil.Process(pid)
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                continue
+            if _is_agent_process(proc):
+                return pid
+        return None
+
     try:
         proc = psutil.Process(shell_pid)
         for child in proc.children(recursive=True):
-            try:
-                cmd = " ".join(child.cmdline()).lower()
-                if any(binary in cmd for binary in KNOWN_AGENT_BINARIES):
-                    return child.pid
-            except (psutil.NoSuchProcess, psutil.AccessDenied):
-                pass
+            if _is_agent_process(child):
+                return child.pid
     except (psutil.NoSuchProcess, psutil.AccessDenied):
         pass
     return None
+
+
+class ShellAgentCache:
+    """Remember which agent PID runs under which shell PID across poll cycles.
+
+    Positive entries (shell -> agent) are validated with ``psutil.pid_exists``,
+    which is a single cheap syscall. Negative entries (shell has no agent)
+    expire after ``negative_ttl`` seconds so a freshly started agent is picked
+    up without rescanning an idle shell on every cycle.
+    """
+
+    def __init__(self, negative_ttl: float = NEGATIVE_CACHE_TTL_SECONDS) -> None:
+        self.negative_ttl = negative_ttl
+        self._agent_by_shell: dict[int, int] = {}
+        self._no_agent_until: dict[int, float] = {}
+
+    def resolve(
+        self,
+        shell_pid: int,
+        ppid_map_provider: Callable[[], PpidMap | None] | None = None,
+    ) -> int | None:
+        cached = self._agent_by_shell.get(shell_pid)
+        if cached is not None:
+            if psutil.pid_exists(cached):
+                return cached
+            del self._agent_by_shell[shell_pid]
+
+        now = time.monotonic()
+        expiry = self._no_agent_until.get(shell_pid)
+        if expiry is not None and now < expiry:
+            return None
+
+        ppid_map = ppid_map_provider() if ppid_map_provider is not None else None
+        agent_pid = _find_agent_child(shell_pid, ppid_map)
+        if agent_pid is not None:
+            self._agent_by_shell[shell_pid] = agent_pid
+            self._no_agent_until.pop(shell_pid, None)
+        else:
+            self._no_agent_until[shell_pid] = now + self.negative_ttl
+        return agent_pid
+
+    def retain(self, live_shell_pids: set[int]) -> None:
+        """Drop entries for shells that no longer exist (bounded memory)."""
+        for store in (self._agent_by_shell, self._no_agent_until):
+            for pid in list(store):
+                if pid not in live_shell_pids:
+                    del store[pid]
 
 
 # Keep backward-compatible alias
@@ -221,8 +363,11 @@ class StatusPoller:
         Returns OFFLINE if no Claude PID is found for a window.
         """
         result: dict[str, AgentStatus] = {}
+        # One process-table snapshot per cycle, built lazily only if some
+        # window misses _pid_cache (e.g. a plain shell with no agent yet).
+        ppid_map = LazyPpidMap()
         for window_name in active_windows:
-            claude_pid = self._resolve_claude_pid(window_name, tmux_session)
+            claude_pid = self._resolve_claude_pid(window_name, tmux_session, ppid_map)
             if claude_pid is None:
                 result[window_name] = AgentStatus.OFFLINE
             else:
@@ -233,12 +378,14 @@ class StatusPoller:
         self,
         window_name: str,
         tmux_session: object | None,
+        ppid_map_provider: Callable[[], PpidMap | None] | None = None,
     ) -> int | None:
         """Resolve the Claude PID for a given tmux window name.
 
         Checks _pid_cache first. If the cached PID is dead, evicts it.
         Then walks the tmux session windows to find the matching window
-        and its pane PID, then calls _find_claude_child().
+        and its pane PID, then calls _find_agent_child(), passing the shared
+        per-cycle ppid snapshot from ``ppid_map_provider`` when given.
 
         Per D-02, RESEARCH Pattern 2.
         """
@@ -272,7 +419,8 @@ class StatusPoller:
                 except (ValueError, TypeError):
                     # RESEARCH Pitfall 2: pane_pid must be validated before int()
                     continue
-                agent_pid = _find_agent_child(shell_pid)
+                ppid_map = ppid_map_provider() if ppid_map_provider is not None else None
+                agent_pid = _find_agent_child(shell_pid, ppid_map)
                 if agent_pid is not None:
                     self._pid_cache[window_name] = agent_pid
                     return agent_pid
@@ -323,7 +471,43 @@ class StatusPoller:
 # ---------------------------------------------------------------------------
 
 
-def get_other_profile_summaries(own_profile_name: str) -> list[dict]:
+# Shared across calls: the sidebar calls get_other_profile_summaries() every
+# poll cycle, and the other profile's windows change rarely.
+_OTHER_PROFILE_CACHE = ShellAgentCache()
+
+# One tmux round-trip for every pane of every session. Walking libtmux objects
+# instead (server.sessions -> session.windows -> window.active_pane) spawns a
+# fresh ``tmux`` subprocess per window.
+_LIST_PANES_FORMAT = "#{session_name}\t#{window_name}\t#{pane_active}\t#{pane_pid}"
+
+
+def _list_active_pane_pids(server: object) -> dict[str, list[tuple[str, int]]]:
+    """Return {session_name: [(window_name, shell_pid), ...]} for active panes.
+
+    Uses a single ``tmux list-panes -a`` call via ``server.cmd``. Panes whose
+    PID is missing or non-numeric are skipped.
+    """
+    result: dict[str, list[tuple[str, int]]] = {}
+    output = server.cmd("list-panes", "-a", "-F", _LIST_PANES_FORMAT)  # type: ignore[attr-defined]
+    for line in output.stdout:
+        parts = line.split("\t")
+        if len(parts) != 4:
+            continue
+        sname, wname, active, pid_str = parts
+        if active != "1":
+            continue
+        try:
+            shell_pid = int(pid_str)
+        except (ValueError, TypeError):
+            continue
+        result.setdefault(sname, []).append((wname, shell_pid))
+    return result
+
+
+def get_other_profile_summaries(
+    own_profile_name: str,
+    cache: ShellAgentCache | None = None,
+) -> list[dict]:
     """Scan hq-* tmux sessions (excluding own) and aggregate agent state counts.
 
     Returns a list of dicts: [{"name": profile_name, "counts": {AgentStatus: int}}]
@@ -331,16 +515,32 @@ def get_other_profile_summaries(own_profile_name: str) -> list[dict]:
     Excludes __hq_welcome__ windows (RESEARCH Pitfall 6).
     Returns empty list on any exception (T-04-06: Tampering mitigation).
 
+    Cost per call is one ``tmux list-panes -a`` subprocess plus, for every
+    window of the other profiles, one shell -> agent PID lookup through
+    ``cache`` (module-level by default): cached agents cost a single
+    pid_exists(), shells known to have no agent are rescanned only every
+    NEGATIVE_CACHE_TTL_SECONDS, and scans that do happen in one call share a
+    single process-table snapshot. Before this, every window of the other
+    profile cost a tmux subprocess and a full psutil process scan every 2 s,
+    which pinned the sidebar at 35-70 % CPU and made keys laggy.
+
     Per D-09, D-10, RESEARCH Pattern 4.
     """
+    if cache is None:
+        cache = _OTHER_PROFILE_CACHE
     summaries = []
+    seen_shell_pids: set[int] = set()
     try:
         import libtmux  # noqa: PLC0415 — lazy import
 
+        ppid_map = LazyPpidMap()
+        poller = StatusPoller()
         server = libtmux.Server()
-        for session in server.sessions:
-            sname = session.session_name or ""
+        for sname, panes in _list_active_pane_pids(server).items():
             if not sname.startswith("hq-"):
+                continue
+            # Project views share the profile's windows; don't inspect/count them again.
+            if "--PROJECT--" in sname:
                 continue
             profile_name = sname[3:]  # strip "hq-" prefix
             if profile_name.upper() == own_profile_name.upper():
@@ -353,30 +553,19 @@ def get_other_profile_summaries(own_profile_name: str) -> list[dict]:
                 AgentStatus.ERRORED: 0,
                 AgentStatus.OFFLINE: 0,
             }
-            for window in session.windows:
-                wname = window.window_name or ""
+            for wname, shell_pid in panes:
                 if wname == "__hq_welcome__":
                     # Skip sentinel window (RESEARCH Pitfall 6)
                     continue
-                pane = window.active_pane
-                if pane is None:
-                    continue
-                pid_str = pane.pane_pid
-                if not pid_str:
-                    continue
-                try:
-                    shell_pid = int(pid_str)
-                except (ValueError, TypeError):
-                    continue
-                agent_pid = _find_agent_child(shell_pid)
+                seen_shell_pids.add(shell_pid)
+                agent_pid = cache.resolve(shell_pid, ppid_map)
                 if agent_pid is not None:
-                    # Use a temporary poller with default events dir for status reading
-                    _poller = StatusPoller()
-                    status = _poller._read_status(agent_pid)
+                    status = poller._read_status(agent_pid)
                     counts[status] += 1
 
             summaries.append({"name": profile_name, "counts": counts})
     except Exception:
         return []  # T-04-06: return empty list on any exception
 
+    cache.retain(seen_shell_pids)
     return summaries

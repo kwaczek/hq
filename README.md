@@ -153,6 +153,7 @@ agents:
 - **tmux** keeps agent processes alive across iTerm2 restarts (`libtmux`).
 - **psutil** walks the process tree on `hq stop` so no agents are orphaned.
 - **Claude Code hooks** write status to `~/.claude/projects/`; HQ polls those JSONL files to drive the live status badges.
+- Status polling (every 2 s) is cheap by design: shell → agent PID mappings are cached and only re-verified with `pid_exists`, shells without an agent are rescanned at most every 30 s, any process-tree scans in one cycle share a single `pid → ppid` snapshot, and the other profile's windows are read with one `tmux list-panes -a` call. Without this, each sidebar burned 35-70 % of a core on macOS.
 - Single-instance is enforced via a PID file plus an iTerm2 window variable (`user.hq_profile`); a stale PID falls through to a clean relaunch.
 
 ## Development
