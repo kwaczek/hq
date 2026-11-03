@@ -1,5 +1,5 @@
-next_id: 30
-next_batch: 20
+next_id: 43
+next_batch: 23
 issues:
   - id: 1
     title: "Hierarchical keyboard navigation with left/right and up/down"
@@ -195,14 +195,14 @@ issues:
       - "2026-04-09: Completed by /hq-fix (batch #10) — replaced hardcoded set with SIDEBAR_BOUND_KEYS constant including q"
   - id: 12
     title: "Waiting-for-user status icon doesn't clear after answering"
-    description: "The question mark icon appears correctly when an agent is waiting for user input. But after the user answers the question/prompt, the icon stays as a question mark instead of transitioning back to the green in-progress indicator. The status polling needs to detect when the waiting state ends and update the icon accordingly. Also: green active icon stopped working entirely — when Claude is actively running, the icon doesn't show green/in-progress state. May be a hooks issue or code regression."
+    description: "The question mark icon appears correctly when an agent is waiting for user input. But after the user answers the question/prompt, the icon stays as a question mark instead of transitioning back to the green in-progress indicator. The status polling needs to detect when the waiting state ends and update the icon accordingly. Also: green active icon stopped working entirely — when Claude is actively running, the icon doesn't show green/in-progress state. May be a hooks issue or code regression. Audit finding (2026-06-10): WAITING is structurally unreachable — ensure_status_hooks registers only SessionStart/UserPromptSubmit/Stop/SessionEnd/PostToolUse, and none of them produces the 'PermissionRequest' event mapped to WAITING (Claude Code emits 'Notification' for permission prompts), so blocked agents render as WORKING forever (status.py:53,69). Additionally status-hook.sh lives in ~/.claude-control outside this repo, so fresh installs get no status system at all. Fix: bundle the hook script as package data and register Notification -> WAITING."
     type: bug
     size: medium
     area: status
     status: completed
-    batch: 7
+    batch: 20
     created: "2026-04-08"
-    completed: "2026-04-09"
+    completed: "2026-06-10"
     history:
       - "2026-04-08: Created as 'Waiting-for-user status icon for sessions'"
       - "2026-04-08: Started by /hq-fix (batch #1)"
@@ -211,6 +211,9 @@ issues:
       - "2026-04-09: Updated — green active icon also stopped working when Claude is actively running, needs investigation of hooks and status code"
       - "2026-04-09: Started by /hq-fix (batch #7)"
       - "2026-04-09: Completed by /hq-fix (batch #7) — root cause: status-hook.sh not registered in Claude Code settings. Added ensure_status_hooks() to auto-install on sidebar startup. PostToolUse hook clears waiting state."
+      - "2026-06-10: Reopened — deep audit: WAITING unreachable (PermissionRequest never registered; Claude Code emits Notification) and status-hook.sh not shipped with the package, so fresh installs have no status system"
+      - "2026-06-10: Started by /hq-fix (batch #20)"
+      - "2026-06-10: Completed by /hq-fix (batch #20) — registered Notification→WAITING hook event, bundled status_hook.sh as package data installed via importlib.resources on fresh machines"
   - id: 13
     title: "Delete session from sidebar (kill agent + tmux + remove)"
     description: "Add ability to delete a session while navigating the sidebar. Deleting a session should: 1) kill the running agent process, 2) close the tmux terminal/pane, 3) remove the session from the sidebar list. All three steps must happen. Show a confirmation prompt before deleting."
@@ -456,3 +459,183 @@ issues:
       - "2026-04-17: Created"
       - "2026-04-17: Started by /hq-fix (batch #19)"
       - "2026-04-17: Completed by /hq-fix (batch #19) — nested single quotes in run-shell broke tmux parse; switched to #{s/^hq-//:session_name} format substitution"
+  - id: 30
+    title: "kill_window() raises DeprecatedError — dead windows never killed"
+    description: "libtmux 0.55 made Window.kill_window() a hard raise of DeprecatedError; the surrounding except Exception: pass swallows it, so _prune_dead_agents removes sessions from sidebar state but the zombie tmux windows linger forever and get resurrected as ghosts on next sidebar start. sidebar.py:2347 and :2392. Fix: use matches[0].kill() (already used correctly at line 1009)."
+    type: bug
+    size: small
+    area: sidebar
+    status: completed
+    batch: 21
+    created: "2026-06-10"
+    completed: "2026-06-10"
+    history:
+      - "2026-06-10: Created from deep audit"
+      - "2026-06-10: Started by /hq-fix (batch #21)"
+      - "2026-06-10: Completed by /hq-fix (batch #21) — replaced deprecated kill_window() with kill() in both prune functions; updated test mock to mirror libtmux 0.30+ hard-raise behavior"
+  - id: 31
+    title: "Rich markup injection from session content crashes sidebar"
+    description: "Prompt previews from JSONL, rename buffers, session labels, and project names are interpolated raw into Rich markup. A prompt containing [/...] raises MarkupError inside the Live loop and kills the TUI; bracketed text like [config] is silently swallowed from display. Reproduced. sidebar.py:642, 924; sessions.py:119-128. Fix: rich.markup.escape() on all externally-sourced strings (inspector.py already does this for T-04-11)."
+    type: bug
+    size: medium
+    area: sidebar
+    status: completed
+    batch: 21
+    created: "2026-06-10"
+    completed: "2026-06-11"
+    history:
+      - "2026-06-10: Created from deep audit"
+      - "2026-06-11: Started by /hq-fix (batch #21)"
+      - "2026-06-11: Completed by /hq-fix (batch #21) via /gsd-quick — escape() at all render sites in sidebar.py/sessions.py, render-time only, 13 new tests"
+  - id: 32
+    title: "Single-instance detection never works — wrong PID recorded"
+    description: "write_pid() records the short-lived hq CLI launcher PID, which exits seconds later; the long-lived sidebar process never writes a PID. Running hq PROFILE twice opens a duplicate window + duplicate sidebar on the same tmux session (D-09 is dead code), and the duplicate sidebar recreates the fast-jump FIFO out from under the first. launcher.py:263, state.py:23. Fix: write/clear PID inside run_sidebar and validate the PID via psutil cmdline before trusting it."
+    type: bug
+    size: medium
+    area: launcher
+    status: completed
+    batch: 21
+    created: "2026-06-10"
+    completed: "2026-06-11"
+    history:
+      - "2026-06-10: Created from deep audit"
+      - "2026-06-11: Started by /hq-fix (batch #21)"
+      - "2026-06-11: Completed by /hq-fix (batch #21) via /gsd-quick — sidebar owns PID write/clear, is_instance_running validates cmdline via psutil"
+  - id: 33
+    title: "Session lookup fails for project paths containing . or _"
+    description: "project_claude_dir only replaces / with - but Claude Code also encodes . and _ as - (verified live: cc_master -> cc-master in ~/.claude/projects/). For such projects the resume list is always empty and AI naming reads the wrong JSONL. sessions.py:29. Fix: re.sub(r'[^A-Za-z0-9-]', '-', path)."
+    type: bug
+    size: small
+    area: sessions
+    status: completed
+    batch: 21
+    created: "2026-06-10"
+    completed: "2026-06-11"
+    history:
+      - "2026-06-10: Created from deep audit"
+      - "2026-06-11: Started by /hq-fix (batch #21)"
+      - "2026-06-11: Completed by /hq-fix (batch #21) — re.sub non-alphanumerics to dash in project_claude_dir"
+  - id: 34
+    title: "hq inspect never finds hooks — wrong settings.json nesting"
+    description: "discover_hooks reads 'command' at the top level of each hook entry, but the schema nests it one level deeper (entry['hooks'][i]['command']) — HQ's own status.py:ensure_status_hooks writes that nested format into the same file. The Hooks panel always shows '(no hooks configured)', including for hooks HQ itself installed. inspector.py:133-138. Fix: iterate hook_entry['hooks'] inner list."
+    type: bug
+    size: small
+    area: inspector
+    status: completed
+    batch: 21
+    created: "2026-06-10"
+    completed: "2026-06-11"
+    history:
+      - "2026-06-10: Created from deep audit"
+      - "2026-06-11: Started by /hq-fix (batch #21)"
+      - "2026-06-11: Completed by /hq-fix (batch #21) — discover_hooks iterates nested entry['hooks'] list, flat entries still tolerated"
+  - id: 35
+    title: "Multi-mode AI naming stuck on 'naming...' — missing state arg"
+    description: "Multi-mode n handler calls request_ai_name(wkey, jsonl_path) without the state argument, so when extract_naming_context returns empty the fallback ('new session') never fires, no future is submitted, and the 'naming...' placeholder persists forever (and gets persisted to disk on quit). sidebar.py:1962-1963. Fix: pass state — one-word change; single-mode at line 1506 is correct."
+    type: bug
+    size: small
+    area: naming
+    status: completed
+    batch: 21
+    created: "2026-06-10"
+    completed: "2026-06-11"
+    history:
+      - "2026-06-10: Created from deep audit"
+      - "2026-06-11: Started by /hq-fix (batch #21)"
+      - "2026-06-11: Completed by /hq-fix (batch #21) — multi-mode n handler now passes state to request_ai_name"
+  - id: 36
+    title: "Profile names unvalidated — spaces/quotes break tmux and shell"
+    description: "Profile.name is only uppercased, then flows unquoted into shell/tmux commands: spaces break tmux new-session -s hq-MY WORK, quotes break the welcome echo, ; and $() inject commands, : and . corrupt tmux target syntax, / breaks the FIFO and label file paths. models.py:32-35, launcher.py:70-99. Fix: Pydantic validator restricting names to [A-Z0-9_-]+ — closes every call site at once."
+    type: bug
+    size: small
+    area: models
+    status: completed
+    batch: 21
+    created: "2026-06-10"
+    completed: "2026-06-11"
+    history:
+      - "2026-06-10: Created from deep audit"
+      - "2026-06-11: Started by /hq-fix (batch #21)"
+      - "2026-06-11: Completed by /hq-fix (batch #21) — Pydantic validator restricts Profile.name to [A-Z0-9_-]+ after uppercasing"
+  - id: 37
+    title: "hq profile edit --color with invalid value bricks config"
+    description: "update_profile uses plain setattr with no validate_assignment, so an invalid color saves fine — then every subsequent hq command dies in load_config with a config error until the YAML is hand-edited. Reproduced. profile_cli.py:91-125, config.py:103-105. Fix: validate color against PRESET_COLORS in profile_edit, or set model_config = ConfigDict(validate_assignment=True) on Profile and catch ValidationError."
+    type: bug
+    size: small
+    area: profile_cli
+    status: completed
+    batch: 21
+    created: "2026-06-10"
+    completed: "2026-06-11"
+    history:
+      - "2026-06-10: Created from deep audit"
+      - "2026-06-11: Started by /hq-fix (batch #21)"
+      - "2026-06-11: Completed by /hq-fix (batch #21) — validate_assignment=True on Profile; CLI already catches ValueError (ValidationError subclasses it)"
+  - id: 38
+    title: "SystemExit from load_config escapes sidebar except guards"
+    description: "load_config raises SystemExit on ValidationError; SystemExit is a BaseException so the 9+ sidebar call sites with except Exception fallbacks don't catch it — editing the config invalid while a sidebar runs kills the TUI on the next keypress. Also YAML syntax errors and non-dict roots (dict(raw)) raise raw tracebacks outside the try entirely. config.py:46-52. Fix: raise a normal ConfigError and convert to SystemExit only at CLI entry points; catch YAMLError/TypeError/ValueError in the same path."
+    type: bug
+    size: medium
+    area: config
+    status: completed
+    batch: 21
+    created: "2026-06-10"
+    completed: "2026-06-11"
+    history:
+      - "2026-06-10: Created from deep audit"
+      - "2026-06-11: Started by /hq-fix (batch #21)"
+      - "2026-06-11: Completed by /hq-fix (batch #21) via /gsd-quick — ConfigError(Exception) from load_config, load_config_or_exit at CLI boundaries, sidebar guards now effective"
+  - id: 39
+    title: "Multi-mode dead-session relaunch vanishes — window never re-keyed"
+    description: "The multi-mode dead-session Enter path launches via _launch_resume_session/_launch_new_session but never calls _rekey_new_window afterwards (unlike the PROJECT_MENU path at lines 2006/2036), so the new window key lacks the PROFILE/ prefix and the session disappears from the --all sidebar tree and is never status-polled. sidebar.py:1875-1881. Fix: call _rekey_new_window(state, prof) after the launch calls. Related: _rekey_new_window also drops window_agent_types during migration and its '/ not in wname' guard skips nested project names."
+    type: bug
+    size: small
+    area: sidebar
+    status: completed
+    batch: 21
+    created: "2026-06-10"
+    completed: "2026-06-11"
+    history:
+      - "2026-06-10: Created from deep audit"
+      - "2026-06-11: Started by /hq-fix (batch #21)"
+      - "2026-06-11: Completed by /hq-fix (batch #21) — _rekey_new_window called after dead-session relaunch; also migrates window_agent_types and uses known-profile-prefix guard"
+  - id: 40
+    title: "Resume always uses agents[0], ignoring session's actual agent"
+    description: "_launch_resume_session builds the resume command from the first configured agent: with agents [codex, claude], resuming a Claude session runs codex resume --last (an unrelated session), and a dead codex session gets claude --resume with a meaningless ID. The dead-session Enter path even pops the tracked agent type from state.window_agent_types right before it's needed. sidebar.py:2235, 1433. Fix: select the agent by the window's recorded agent type / SessionInfo source; consider a resume_command field on the Agent model."
+    type: bug
+    size: medium
+    area: sidebar
+    status: completed
+    batch: 21
+    created: "2026-06-10"
+    completed: "2026-06-11"
+    history:
+      - "2026-06-10: Created from deep audit"
+      - "2026-06-11: Started by /hq-fix (batch #21)"
+      - "2026-06-11: Completed by /hq-fix (batch #21) via /gsd-quick — _launch_resume_session takes agent_name, dead-session paths capture agent type before popping, codex never gets claude --resume"
+  - id: 41
+    title: "Sidebar at 35-70% CPU — cross-profile scan walks full process table per window"
+    description: "Both hq _sidebar processes sat at 35-70% of a core and keys lagged by hundreds of ms. get_other_profile_summaries() called _find_agent_child() for every window of the other profile each 2 s cycle; on macOS psutil children(recursive=True) rebuilds the whole pid→ppid map (one proc_kinfo_oneshot per ~1260 processes, ~35 ms) per call, 8× for PERSONAL and 3× for WORK, with no cache, and libtmux's active_pane spawned one tmux subprocess per window. Fix: ShellAgentCache (shell PID → agent PID, verified with pid_exists; negative entries with 30 s TTL), one shared ppid snapshot per cycle (LazyPpidMap, also used by StatusPoller.poll), and a single tmux list-panes -a call. Warm cycle 298 ms → ~5 ms."
+    type: bug
+    size: medium
+    area: sidebar
+    status: completed
+    batch: 22
+    created: "2026-11-03"
+    completed: "2026-11-03"
+    history:
+      - "2026-11-03: Created from CPU profile of running sidebars"
+      - "2026-11-03: Completed — ShellAgentCache + LazyPpidMap in status.py, get_other_profile_summaries uses one list-panes call; 19 new tests"
+  - id: 42
+    title: "Project views: sessions deleted in another view stay as IDLE ghosts forever"
+    description: "With hq WORK restrial open next to hq WORK, deleting a session in the project view killed the shared tmux window, but the profile sidebar kept showing it with a yellow IDLE badge and no countdown, indefinitely. _SidebarMonitor polls statuses only for windows that still exist, so the vanished window kept its last status (IDLE); _prune_dead_windows marked it dead and _prune_dead_agents immediately treated IDLE as 'recovered' and cleared dead_since, every cycle. Fix: vanished windows are set to OFFLINE when marked dead (single and multi variants), and expiry also drops the stale status. Same batch: `=` exact-match (quoted for zsh) on tmux attach/switch-client targets so a missing hq-X never prefix-matches hq-X--PROJECT--..., and the sidebar follows tmux when another view killed the window it was showing."
+    type: bug
+    size: small
+    area: sidebar
+    status: completed
+    batch: 22
+    created: "2026-11-03"
+    completed: "2026-11-03"
+    history:
+      - "2026-11-03: Created from live repro (restrial:f76537 / 9529a9 ghosts in WORK sidebar)"
+      - "2026-11-03: Completed — vanished windows marked OFFLINE in _prune_dead_windows(_multi); regression tests in test_project_windows.py"

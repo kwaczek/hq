@@ -72,9 +72,9 @@ Based on the issue's `size`, use the appropriate strategy:
 6. Run tests: `pytest tests/test_<area>.py -v`
 7. Commit with message: `"fix: <short description> (closes #<id>)"`
 
-**Medium** — invoke `/gsd-quick` with the issue description as the task.
+**Medium** — implement directly in the current session with appropriate tests.
 
-**Large** — invoke `/gsd-plan-phase` to create a plan, then `/gsd-execute-phase` to build it.
+**Large** — outline the approach, then implement directly in the current session and validate each meaningful change. GSD is no longer used.
 
 ### 6. Update backlog and summarize
 
@@ -104,5 +104,5 @@ Wait for the user to pick another issue or end the session.
 - **Always re-read before writing.** Re-read BACKLOG.yaml fresh before every write to avoid overwriting changes from other sessions.
 - **Concurrency-safe writes.** Only modify the specific issue ID you're working on — never rewrite the full file from a cached copy.
 - **Batch consistency.** Claim a batch number once per session. Reuse it for all issues fixed in that session.
-- **Size drives strategy.** Small = direct fix. Medium = /gsd-quick. Large = /gsd-plan-phase + /gsd-execute-phase.
+- **Size drives depth.** Implement all sizes directly. Scale planning and validation to complexity; do not invoke GSD.
 - **Stay in session.** After completing an issue, show remaining pending issues and wait for the user to pick the next one.
