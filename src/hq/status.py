@@ -539,8 +539,8 @@ def get_other_profile_summaries(
         for sname, panes in _list_active_pane_pids(server).items():
             if not sname.startswith("hq-"):
                 continue
-            # Project views share the profile's windows; don't inspect/count them again.
-            if "--PROJECT--" in sname:
+            # Project and remote views share the profile's windows; don't inspect/count them again.
+            if "--PROJECT--" in sname or "--REMOTE--" in sname:
                 continue
             profile_name = sname[3:]  # strip "hq-" prefix
             if profile_name.upper() == own_profile_name.upper():

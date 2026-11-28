@@ -64,6 +64,15 @@ class Agent(BaseModel):
     command: str  # supports {project_path}, {session_id} placeholders
 
 
+class RemoteHost(BaseModel):
+    """How to reach hq on another machine (`hq --host NAME`). All fields optional."""
+
+    ssh: str | None = None  # ssh destination; defaults to the host name itself
+    hq: str = "hq"  # hq executable on the host
+    # Prepended to PATH on the host: non-interactive ssh does not read rc files.
+    path: list[str] = ["/opt/homebrew/bin", "/usr/local/bin", "~/.local/bin"]
+
+
 class HQConfig(BaseModel):
     """Root configuration schema for ~/.config/hq/config.yaml."""
 
@@ -78,6 +87,7 @@ class HQConfig(BaseModel):
 
     schema_version: int = 1
     profiles: list[Profile] = []
+    hosts: dict[str, RemoteHost] = {}
     agents: list[Agent] = [
         Agent(name="claude", command="claude"),
         Agent(name="codex", command="codex"),

@@ -192,8 +192,11 @@ def stop_profile(profile_name: str) -> None:
     try:
         server = libtmux.Server()
         sessions = list(server.sessions.filter(session_name=tmux_session_name))
+        # Project and remote views are grouped with the profile session; left
+        # alive they would keep every window (and agent) of the profile running.
         sessions.extend(s for s in server.sessions if
-                        (s.session_name or "").startswith(tmux_session_name + "--PROJECT--"))
+                        (s.session_name or "").startswith(
+                            (tmux_session_name + "--PROJECT--", tmux_session_name + "--REMOTE--")))
     except Exception:
         sessions = []
 
@@ -203,7 +206,8 @@ def stop_profile(profile_name: str) -> None:
     seen_panes: set[str] = set()
     project_pid_keys = [s.session_name.removeprefix("hq-") for s in sessions
                         if isinstance(s.session_name, str) and
-                        s.session_name.startswith(tmux_session_name + "--PROJECT--")]
+                        s.session_name.startswith(
+                            (tmux_session_name + "--PROJECT--", tmux_session_name + "--REMOTE--"))]
     for session in sessions:
         # Kill all agent processes in all panes (process tree, recursive)
         for window in session.windows:

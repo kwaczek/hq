@@ -152,6 +152,59 @@ with `hq project` commands.
 
 Out of the box the configured agents are `claude` and `codex` — whichever CLIs are on your `PATH`. Resume support reads `~/.claude/projects/*.jsonl` and passes `--resume <session_id>` to Claude.
 
+## Remote: another Mac's sessions in your local window
+
+```bash
+hq --host titan              # pick a profile of the host
+hq --host titan WORK         # same layout as locally, backed by titan over SSH
+hq --host titan WORK api     # project view
+```
+
+The window opens in the local iTerm2; the sidebar and the tmux pane both run on
+the host over SSH. Each client Mac gets its own tmux session grouped with the
+profile session (`hq-WORK--REMOTE--<CLIENT>`): it shares the agent windows but
+has its own selection, so switching and starting sessions in the remote sidebar
+never moves the view that is open on the host itself.
+
+- Closing the window or losing the connection only removes that view; agents
+  keep running. Leftover views are also cleaned up on the next connect.
+- Terminal sizes may differ. A window takes the size of the client that used
+  it last; if both Macs show the same window, the other one sees it padded or
+  cropped until it types there.
+- `hq --host` covers one profile (or project) per window; "launch all
+  profiles" is local only.
+
+On the client Mac you need iTerm2 with the Python API enabled, `hq` in the same
+version as on the host, and key-based SSH to the host (Remote Login enabled
+there). tmux and a config with profiles are not needed on the client. Opening a
+view makes three SSH connections, so connection sharing helps:
+
+```
+# ~/.ssh/config on the client
+Host titan
+  HostName titan.local
+  User miro
+  ControlMaster auto
+  ControlPath ~/.ssh/cm-%C
+  ControlPersist 10m
+```
+
+Commands on the host do not depend on its shell rc files: `/opt/homebrew/bin`,
+`/usr/local/bin` and `~/.local/bin` are put on `PATH` explicitly. Override per
+host in the client's config.yaml if hq or tmux live elsewhere:
+
+```yaml
+hosts:
+  titan:
+    ssh: miro@titan.local        # default: the name given to --host
+    hq: ~/.local/bin/hq          # default: hq (found through path)
+    path: [/opt/homebrew/bin, ~/.local/bin]
+```
+
+The host needs tmux 3.4 or newer. Start hq on the host itself at least once
+after login so the tmux server runs in the login session; a tmux server first
+started over SSH may not reach the macOS login keychain that agents use.
+
 ## Configuration
 
 Config lives at `~/.config/hq/config.yaml` (XDG-compliant) and is created on first run. Comments are preserved across edits (ruamel.yaml round-trip), so you can hand-edit freely.

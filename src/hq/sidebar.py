@@ -29,6 +29,7 @@ from rich.tree import Tree
 from hq.agents import build_agent_command
 from hq.config import add_project, find_profile, load_config, save_config
 from hq.models import Profile, Project
+from hq.panefocus import FOCUS_OTHER, FOCUS_SELF, emit_focus, remote_focus_enabled
 from hq.naming import collect_ai_names, load_session_labels, request_ai_name, save_session_labels
 from hq.sessions import SessionInfo, list_sessions, project_claude_dir
 from hq.state import clear_pid, write_pid
@@ -1340,6 +1341,9 @@ def _focus_left_pane() -> None:
 
     Mirror of _focus_right_pane — finds the other session in the current tab.
     """
+    if remote_focus_enabled():
+        emit_focus(FOCUS_SELF)  # sidebar runs on another host: the local pane wrapper acts
+        return
     try:
         subprocess.Popen(  # noqa: S603, S607
             [
@@ -1377,6 +1381,9 @@ def _focus_right_pane() -> None:
     Runs asynchronously (Popen) so it doesn't block the sidebar event loop.
     No-op if osascript is unavailable.
     """
+    if remote_focus_enabled():
+        emit_focus(FOCUS_OTHER)  # sidebar runs on another host: the local pane wrapper acts
+        return
     try:
         subprocess.Popen(  # noqa: S603, S607
             [
@@ -2784,7 +2791,7 @@ class _SidebarMonitor:
 
 def run_sidebar(
     profile: Profile, *, all_profiles: list[Profile] | None = None,
-    runtime_key: str | None = None,
+    runtime_key: str | None = None, project_scoped: bool | None = None,
 ) -> None:
     """Run the sidebar TUI keyboard navigation loop for the given profile.
 
@@ -2796,7 +2803,9 @@ def run_sidebar(
     Agents survive sidebar exit (D-13): 'q' detaches from tmux but does NOT
     kill the tmux session or any running agent processes.
     """
-    state = SidebarState(project_scoped=runtime_key is not None)
+    if project_scoped is None:
+        project_scoped = runtime_key is not None
+    state = SidebarState(project_scoped=project_scoped)
     runtime_key = runtime_key or profile.name
 
     if all_profiles is not None:
@@ -2912,6 +2921,15 @@ def run_sidebar(
     fd = sys.stdin.fileno()
     old_settings = termios.tcgetattr(fd)
     monitor = _SidebarMonitor(profile, tmux_session, poller, all_profiles, state.tmux_sessions)
+
+    def _terminate(signum: int, _frame: object) -> None:
+        # A closed window or dropped ssh connection must still run the cleanup
+        # below, otherwise the PID file and FIFO outlive the sidebar.
+        raise SystemExit(128 + signum)
+
+    import signal  # noqa: PLC0415
+    for _sig in (signal.SIGHUP, signal.SIGTERM):
+        signal.signal(_sig, _terminate)
     try:
         tty.setcbreak(fd)
         with Live(
@@ -3024,7 +3042,10 @@ def run_sidebar(
                     state._dirty = False
     finally:
         monitor.close()
-        termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
+        try:
+            termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
+        except termios.error:
+            pass  # terminal already gone (hangup)
         # Clear PID file first so is_instance_running returns False immediately
         # after the sidebar exits, even if subsequent cleanup raises.
         clear_pid(pid_key)
