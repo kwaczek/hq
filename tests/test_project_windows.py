@@ -411,3 +411,58 @@ def test_multi_mode_window_killed_elsewhere_is_not_kept_alive_by_stale_status():
         _prune_dead_agents_multi(state, prof.name, MagicMock())
     assert list(state.active_windows) == ["WORK/r:live"]
     assert "WORK/r:gone" not in state.agent_statuses
+
+
+def test_live_window_with_dead_agent_is_killed_not_just_forgotten():
+    """Regression: dead sessions disappearing and reappearing every 30 s.
+
+    The agent exited but its tmux window (a plain shell) is still alive. After
+    the grace period _prune_dead_windows used to drop the window from state
+    without killing it, so _prune_dead_agents had nothing left to kill and the
+    next poll rediscovered the window and restarted the countdown.
+    """
+    import time as _time
+    from hq.sidebar import DEAD_SESSION_TIMEOUT, _prune_dead_agents, _prune_dead_windows
+    from hq.status import AgentStatus
+
+    state = SidebarState(
+        active_windows={"saline:3d3ac7": "saline"},
+        agent_statuses={"saline:3d3ac7": AgentStatus.OFFLINE},
+        dead_since={"saline:3d3ac7": _time.monotonic() - DEAD_SESSION_TIMEOUT - 1},
+    )
+    window = MagicMock()
+    tmux = MagicMock()
+    tmux.windows.filter.return_value = [window]
+    with patch("hq.sidebar.save_session_labels"):
+        _prune_dead_windows(state, tmux, live_names={"saline:3d3ac7"})
+        _prune_dead_agents(state, tmux)
+    tmux.windows.filter.assert_called_once_with(window_name="saline:3d3ac7")
+    window.kill.assert_called_once()
+    assert state.active_windows == {}
+    assert state.dead_since == {}
+
+
+def test_multi_mode_live_window_with_dead_agent_is_killed():
+    import time as _time
+    from hq.sidebar import (
+        DEAD_SESSION_TIMEOUT, _prune_dead_agents_multi, _prune_dead_windows_multi,
+    )
+    from hq.status import AgentStatus
+
+    prof = MagicMock()
+    prof.name = "WORK"
+    state = SidebarState(
+        active_windows={"WORK/r:dead": "r"},
+        agent_statuses={"WORK/r:dead": AgentStatus.ERRORED},
+        dead_since={"WORK/r:dead": _time.monotonic() - DEAD_SESSION_TIMEOUT - 1},
+    )
+    window = MagicMock()
+    tmux = MagicMock()
+    tmux.windows.filter.return_value = [window]
+    with patch("hq.sidebar.save_session_labels"):
+        _prune_dead_windows_multi(state, prof, tmux, live_names={"r:dead"})
+        _prune_dead_agents_multi(state, prof.name, tmux)
+    tmux.windows.filter.assert_called_once_with(window_name="r:dead")
+    window.kill.assert_called_once()
+    assert state.active_windows == {}
+    assert state.dead_since == {}

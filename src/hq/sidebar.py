@@ -2478,10 +2478,15 @@ def _prune_dead_windows(
                 if agent_status not in (AgentStatus.OFFLINE, AgentStatus.ERRORED):
                     del state.dead_since[wname]
 
-    # Remove windows whose grace period has expired
+    # Remove windows whose grace period has expired. Only windows that really
+    # vanished from tmux: a live window with a dead agent belongs to
+    # _prune_dead_agents, which also kills it. Dropping it from state here
+    # without killing it lets the next poll rediscover the window and restart
+    # the countdown forever (dead sessions disappearing and reappearing).
     expired = [
         wname for wname, ts in state.dead_since.items()
-        if wname in state.active_windows and now - ts >= DEAD_SESSION_TIMEOUT
+        if wname in state.active_windows and wname not in live_names
+        and now - ts >= DEAD_SESSION_TIMEOUT
     ]
     for wname in expired:
         del state.active_windows[wname]
@@ -2762,6 +2767,7 @@ class _SidebarMonitor:
                             _prune_dead_windows_multi(
                                 state, prof, self.sessions[prof.name], live_names=names | added,
                             )
+                            _prune_dead_agents_multi(state, prof.name, self.sessions[prof.name])
                 updated = True
         if self.future is None and time.monotonic() >= self.next_poll:
             self.submitted_windows = set(state.active_windows)
@@ -3147,6 +3153,8 @@ def _prune_dead_windows_multi(
     expired = [
         wkey for wkey, ts in state.dead_since.items()
         if wkey.startswith(prefix) and wkey in state.active_windows
+        # Live windows with a dead agent are killed by _prune_dead_agents_multi.
+        and wkey[len(prefix):] not in live_names
         and now - ts >= DEAD_SESSION_TIMEOUT
     ]
     for wkey in expired:
